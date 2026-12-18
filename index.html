@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>小圣守山</title>
+  <link rel="icon" href="assets/ui/heart.png" />
+  <link rel="stylesheet" href="css/game.css" />
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view" width="480" height="270"></canvas>
+
+    <div id="loading">正在把小圣喊上山……</div>
+
+    <section id="screen-levels" class="overlay">
+      <header class="menu-head">
+        <p class="eyebrow">俯视守线</p>
+        <h1>小圣守山</h1>
+        <p class="lead">小猴子守着花果山。攒仙缘，把孙悟空的本事一盏一盏点亮。</p>
+      </header>
+      <div id="level-list" class="cards"></div>
+      <div class="menu-actions">
+        <button type="button" class="btn" id="btn-tree">神通修行</button>
+      </div>
+    </section>
+
+    <div id="tree-ui" class="overlay pass hidden">
+      <button type="button" class="back" id="tree-back">返回</button>
+      <p id="tree-hint">拖拽平移 · 点节点查看</p>
+      <aside id="detail" class="hidden">
+        <h2 id="detail-name">神通</h2>
+        <p id="detail-desc"></p>
+        <p id="detail-cost"></p>
+        <button type="button" class="btn" id="detail-buy">点亮</button>
+      </aside>
+      <button type="button" class="texty" id="btn-reset">清除修行</button>
+    </div>
+
+    <section id="screen-pause" class="overlay hidden">
+      <div class="dialog">
+        <h2>暂停</h2>
+        <p>小圣还站在原处。</p>
+        <div class="menu-actions">
+          <button type="button" class="btn" id="btn-resume">继续</button>
+          <button type="button" class="btn" id="btn-retreat">返回选关</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-result" class="overlay hidden">
+      <div class="dialog">
+        <p class="eyebrow" id="result-kicker">结算</p>
+        <h2 id="result-title">守住了</h2>
+        <p id="result-reason"></p>
+        <ul id="result-stats"></ul>
+        <p class="keep">仙缘和已点神通会留下。</p>
+        <div class="menu-actions" id="result-actions"></div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

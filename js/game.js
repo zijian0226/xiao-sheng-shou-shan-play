@@ -1,0 +1,1197 @@
+import {
+  KINDS, LEVELS, NODES, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
+} from "./data.js";
+
+const HERO_X = 68;
+const HERO_Y = 136;
+
+const PIX_ROW = { idle: 0, move: 1, attack: 2, hurt: 3, death: 4 };
+const PIX_FRAMES = { idle: 4, move: 4, attack: 6, hurt: 3, death: 6 };
+const FOO_FRAMES = {
+  esk: { idle: 6, move: 6, attack: 8, hurt: 4, death: 8 },
+  ebow: { idle: 6, move: 6, attack: 12, hurt: 4, death: 8 },
+};
+
+export function createGame({ images, anims, heroAnims, audio, ui }) {
+  const canvas = document.getElementById("view");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.imageSmoothingEnabled = false;
+
+  const G = {
+    mode: "levels",
+    level: LEVELS[0],
+    time: 0,
+    left: 46,
+    blight: 0,
+    kills: 0,
+    runXian: 0,
+    entities: [],
+    shots: [],
+    sparks: [],
+    marks: [],
+    hero: null,
+    boss: null,
+    bossOut: false,
+    ended: false,
+    pointer: { x: 200, y: 136 },
+    pointerIn: false,
+    panX: 16,
+    panY: 28,
+    selected: "bolt",
+    cd: {},
+    shake: 0,
+    bg: null,
+    queue: [],
+  };
+
+  const bgs = {};
+  const tintCache = new Map();
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function living(pred) {
+    return G.entities.filter((e) => e.hp > 0 && pred(e));
+  }
+  function enemies() { return living((e) => e.team === "enemy"); }
+  function friends() { return living((e) => e.team === "ally"); }
+  function nearest(from, list, limit = Infinity) {
+    let best = null;
+    let bestD = limit;
+    for (const e of list) {
+      const d = dist(from, e);
+      if (d < bestD) { best = e; bestD = d; }
+    }
+    return best;
+  }
+
+  function makeUnit(kind, x, y, extra = {}) {
+    const def = KINDS[kind] || KINDS.skeleton;
+    const hp = extra.hp || def.hp;
+    return {
+      kind,
+      team: extra.team || (kind === "hero" || kind === "clone" || kind === "monkey" || kind === "archer" ? "ally" : "enemy"),
+      name: extra.name || def.name,
+      x, y,
+      hp, hpMax: hp,
+      dmg: extra.dmg || def.dmg,
+      range: def.range,
+      atkCd: def.cd,
+      cd: Math.random() * 0.3,
+      speed: def.speed,
+      r: def.r,
+      sheet: def.sheet,
+      sprite: def.sprite,
+      ranged: !!def.ranged,
+      shot: def.shot || "bolt",
+      elite: !!def.elite,
+      boss: !!extra.boss,
+      xian: extra.xian ?? def.xian ?? 0,
+      facing: extra.facing || "right",
+      state: "idle",
+      anim: Math.random(),
+      flash: 0,
+      root: 0,
+      burn: 0,
+      burnDps: 0,
+      burnAcc: 0,
+      slot: extra.slot || null,
+      life: extra.life ?? Infinity,
+      clone: !!extra.clone,
+      hero: !!extra.hero,
+      tint: extra.tint || null,
+      hold: !!extra.hold,
+      clip: extra.hero || extra.clone ? "idle" : "",
+      clipMs: 0,
+      clipDone: false,
+      hitSent: false,
+      aimAng: 0,
+    };
+  }
+
+  function playClip(e, name) {
+    if (!e || e.clip === "death") return;
+    if (name !== "death" && e.hp <= 0) return;
+    e.clip = name;
+    e.clipMs = 0;
+    e.clipDone = false;
+    e.hitSent = name !== "attack";
+  }
+
+  function releaseBolt(e) {
+    const color = form() === 0 ? "#e7c07a" : form() === 1 ? "#ffe56a" : "#8ef6ff";
+    shoot(e, e.aimAng, { speed: 175, dmg: dealt(e), color, r: 2, life: 0.55, pierce: form() > 0 ? 1 : 0 });
+  }
+
+  function frameIndex(clip, ms) {
+    const durations = clip.durations;
+    let t = ms;
+    if (clip.loop) {
+      t = ((ms % clip.total) + clip.total) % clip.total;
+    }
+    let acc = 0;
+    for (let i = 0; i < durations.length; i++) {
+      acc += durations[i];
+      if (t < acc) return i;
+    }
+    return durations.length - 1;
+  }
+
+  function advanceClip(e, dt) {
+    const clip = heroAnims[e.clip] || heroAnims.idle;
+    if (e.clip === "death" && e.clipDone) return;
+    e.clipMs += dt * 1000;
+    if (e.clip === "attack" && !e.hitSent && e.clipMs >= 355) {
+      e.hitSent = true;
+      releaseBolt(e);
+    }
+    if (!clip.loop && e.clipMs >= clip.total) {
+      if (e.clip === "death") {
+        e.clipMs = clip.total - 1;
+        e.clipDone = true;
+        return;
+      }
+      e.clip = "idle";
+      e.clipMs = 0;
+      e.hitSent = false;
+    }
+  }
+
+  function beginCast(e) {
+    if (!e || e.hp <= 0 || e.clip === "death") return;
+    playClip(e, "cast");
+  }
+
+  function killHero() {
+    if (!G.hero || G.hero.clip === "death") return;
+    G.hero.hp = 0;
+    G.ended = true;
+    G.downT = heroAnims.death.total / 1000;
+    playClip(G.hero, "death");
+  }
+
+  function blit16(g, img, id, dx, dy) {
+    const sx = (id % 16) * 16;
+    const sy = Math.floor(id / 16) * 16;
+    g.drawImage(img, sx, sy, 16, 16, dx, dy, 16, 16);
+  }
+
+  function buildBg() {
+    const c = document.createElement("canvas");
+    c.width = VW;
+    c.height = VH;
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.drawImage(images.battlefield, 0, 0);
+    return c;
+  }
+
+  function ensureBgs() {
+    if (bgs[1]) return;
+    const map = buildBg();
+    for (const level of LEVELS) bgs[level.id] = map;
+  }
+
+  function form() { return mods().form; }
+
+  function deploy() {
+    const m = mods();
+    G.entities = [];
+    const hero = makeUnit("hero", HERO_X, HERO_Y, { hero: true, hp: m.hp, team: "ally", facing: "right" });
+    hero.hp = hero.hpMax = m.hp;
+    G.hero = hero;
+    G.entities.push(hero);
+    const nArch = m.archers;
+    for (let i = 0; i < nArch; i++) {
+      const y = 44 + ((VH - 62) * (i + 0.5)) / nArch;
+      const a = makeUnit("archer", 11, y, { team: "ally", slot: { x: 11, y }, hold: true, facing: "right" });
+      G.entities.push(a);
+    }
+    const cols = m.monkeyCols;
+    for (let col = 0; col < cols; col++) {
+      const count = 4;
+      for (let i = 0; i < count; i++) {
+        const y = 28 + ((VH - 56) * (i + 0.5)) / count;
+        const x = 30 + col * 16;
+        G.entities.push(makeUnit("monkey", x, y, { team: "ally", slot: { x, y }, facing: "right" }));
+      }
+    }
+  }
+
+  function spawnEnemy(kind, x, y) {
+    if (enemies().length >= 90) return;
+    const e = makeUnit(kind, x ?? VW + 8 + Math.random() * 16, y ?? (10 + Math.random() * (VH - 24)));
+    e.facing = "left";
+    if (kind === "boss") {
+      const spec = G.level.boss;
+      e.hp = e.hpMax = spec.hp;
+      e.dmg = spec.dmg;
+      e.speed = spec.speed;
+      e.name = spec.name;
+      e.xian = spec.xian;
+      e.boss = true;
+      e.tint = spec.tint;
+      e.x = VW - 20;
+      e.y = HERO_Y;
+      G.boss = e;
+    }
+    G.entities.push(e);
+  }
+
+  function pickKind() {
+    const elapsed = G.level.duration - G.left;
+    const pool = G.level.pool.filter((p) => elapsed >= p.at);
+    let total = 0;
+    for (const p of pool) total += p.w;
+    let r = Math.random() * total;
+    for (const p of pool) {
+      r -= p.w;
+      if (r <= 0) return p.kind;
+    }
+    return "skeleton";
+  }
+
+  function startLevel(id) {
+    const level = LEVELS.find((l) => l.id === id) || LEVELS[0];
+    ensureBgs();
+    G.mode = "battle";
+    G.level = level;
+    G.time = 0;
+    G.left = level.duration;
+    G.blight = 0;
+    G.kills = 0;
+    G.runXian = 0;
+    G.shots = [];
+    G.sparks = [];
+    G.marks = [];
+    G.queue = [];
+    G.boss = null;
+    G.bossOut = false;
+    G.ended = false;
+    G.shake = 0;
+    G.cd = { sweep: 1.2, eye: 2, root: 2.4, clone: 3, cloud: 2, giant: 4 };
+    G.bg = bgs[level.id];
+    deploy();
+    for (let i = 0; i < 10; i++) spawnEnemy(pickKind(), 130 + Math.random() * 70);
+    for (let i = 0; i < 26; i++) spawnEnemy(pickKind(), 220 + Math.random() * 250);
+    ui.showBattle();
+    audio.unlock();
+    audio.startMusic();
+  }
+
+  function aimPoint() {
+    if (G.pointerIn) return G.pointer;
+    const n = nearest(G.hero, enemies(), 999);
+    return n ? { x: n.x, y: n.y } : { x: HERO_X + 90, y: HERO_Y };
+  }
+
+  function dealt(e) {
+    const m = mods();
+    return e.hero || e.clone ? e.dmg * m.atk : e.dmg;
+  }
+
+  function damage(e, amount, opt = {}) {
+    if (!e || e.hp <= 0) return;
+    amount = Math.max(1, Math.round(amount));
+    e.hp -= amount;
+    if (!e.hero) e.flash = 0.08;
+    if (opt.burn) {
+      e.burn = Math.max(e.burn, 2.4);
+      e.burnDps = opt.burn;
+    }
+    if (opt.kb && !e.boss && !e.hero) {
+      const from = opt.from || G.hero;
+      const a = Math.atan2(e.y - from.y, e.x - from.x);
+      e.x += Math.cos(a) * opt.kb;
+      e.y += Math.sin(a) * opt.kb;
+    }
+    if (opt.root) e.root = Math.max(e.root, opt.root);
+    if (e.hero) audio.play("soft", 0.18);
+    else if (!opt.quiet) audio.play(e.boss ? "punch2" : "hit1", 0.16);
+    if (e.hp <= 0) {
+      e.hp = 0;
+      burst(e.x, e.y, e.team === "enemy" ? "#f6d48a" : "#ffb0b0", e.boss ? 14 : 5);
+      if (e.team === "enemy") onKill(e);
+      if (e.hero) killHero();
+    }
+  }
+
+  function onKill(e) {
+    if (e.rewarded) return;
+    e.rewarded = true;
+    G.kills += 1;
+    const gain = Math.max(1, Math.round((e.xian || 1) * G.level.xianMul));
+    save.xian += gain;
+    G.runXian += gain;
+    save.stats.kills += 1;
+    persist();
+    audio.play("coin", 0.2);
+    if (e.boss && !G.ended) {
+      G.ended = true;
+      G.winT = 0.7;
+    }
+  }
+
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 18 + Math.random() * 50;
+      G.sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.28 + Math.random() * 0.2, color, s: 1 + (Math.random() * 2 | 0) });
+    }
+  }
+
+  function shoot(from, ang, opt) {
+    const speed = opt.speed || 150;
+    G.shots.push({
+      x: from.x + Math.cos(ang) * 8,
+      y: from.y - 8 + Math.sin(ang) * 4,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed,
+      g: opt.g || 0,
+      team: from.team,
+      dmg: opt.dmg,
+      r: opt.r || 2,
+      life: opt.life || 0.8,
+      pierce: opt.pierce || 0,
+      burn: opt.burn || 0,
+      color: opt.color || "#7ef6ff",
+      trail: opt.trail !== false,
+      hit: new Set(),
+    });
+  }
+
+  function shootArc(from, to, dmg) {
+    const t = clamp(dist(from, to) / 150, 0.38, 0.95);
+    const grav = 150;
+    G.shots.push({
+      x: from.x + 6,
+      y: from.y - 8,
+      vx: (to.x - from.x) / t,
+      vy: (to.y - from.y - 8) / t - 0.5 * grav * t,
+      g: grav,
+      team: "ally",
+      dmg,
+      r: 2,
+      life: 1.3,
+      pierce: 0,
+      burn: 0,
+      color: "#f4f0e4",
+      trail: true,
+      hit: new Set(),
+    });
+  }
+
+  function mark(x, y, r, color, life = 0.28) {
+    G.marks.push({ x, y, r, color, life, max: life });
+  }
+
+  function autoCast() {
+    const h = G.hero;
+    if (!h || h.hp <= 0 || h.clip === "death") return;
+    const m = mods();
+    const aim = aimPoint();
+    const ang = Math.atan2(aim.y - h.y, aim.x - h.x);
+    const near = enemies().filter((e) => dist(e, h) < 78);
+    if (rank("giant") && G.cd.giant <= 0 && (near.length >= 4 || (G.boss && G.boss.hp > 0 && dist(G.boss, h) < 96))) {
+      G.cd.giant = 15;
+      mark(h.x, h.y, 72, "#ffb020", 0.32);
+        G.queue.push({ t: 0.24, run() {
+        for (const e of enemies()) if (dist(e, h) < 74) damage(e, dealt(h) * 4.2, { kb: 16, from: h });
+        G.shake = 6;
+        audio.play("punch2", 0.5);
+        burst(h.x, h.y, "#ffd060", 16);
+      } });
+      beginCast(h);
+      return;
+    }
+    if (rank("root") && G.cd.root <= 0 && near.length >= 3) {
+      G.cd.root = 8.5;
+      const x = clamp(aim.x, 90, VW - 16);
+      const y = clamp(aim.y, 16, VH - 16);
+      mark(x, y, 34, "#7ef6ff", 0.34);
+      G.queue.push({ t: 0.26, run() {
+        for (const e of enemies()) if (dist(e, { x, y }) < 36) damage(e, dealt(h) * 0.6, { root: m.rootDur, quiet: true });
+        audio.play("click", 0.35);
+      } });
+      beginCast(h);
+      return;
+    }
+    if (rank("eye") && G.cd.eye <= 0) {
+      G.cd.eye = 6.4;
+      shoot(h, ang, { speed: 210, dmg: dealt(h) * 1.7, pierce: 6, burn: 4 * m.burn, color: "#ffcf4a", r: 3, life: 0.7 });
+      audio.blip(680, 0.08, "square", 0.03);
+      beginCast(h);
+      return;
+    }
+    if (rank("sweep") && G.cd.sweep <= 0 && enemies().some((e) => dist(e, h) < 64)) {
+      G.cd.sweep = 5.2;
+      const cx = h.x + Math.cos(ang) * 26;
+      const cy = h.y + Math.sin(ang) * 14;
+      mark(cx, cy, 28, "#9af6ff", 0.22);
+      let hits = 0;
+      for (const e of enemies()) {
+        if (dist(e, h) > 62) continue;
+        let diff = Math.atan2(e.y - h.y, e.x - h.x) - ang;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) > 1.05) continue;
+        damage(e, dealt(h) * 2.3, { kb: 10, from: h });
+        hits += 1;
+      }
+      if (hits) audio.play("slice", 0.35);
+      beginCast(h);
+      return;
+    }
+    if (rank("cloud") && G.cd.cloud <= 0) {
+      const picks = enemies().slice().sort((a, b) => dist(a, h) - dist(b, h)).slice(0, 3);
+      if (picks.length >= 2) {
+        G.cd.cloud = 6.2;
+        for (const e of picks) {
+          damage(e, dealt(h) * 1.5, { from: h });
+          G.sparks.push({ x: h.x, y: h.y - 10, x2: e.x, y2: e.y, life: 0.18, color: "#fff4a8", bolt: true, s: 1 });
+        }
+        audio.play("click", 0.3);
+        beginCast(h);
+        return;
+      }
+    }
+    if (rank("clone") && G.cd.clone <= 0 && !friends().some((e) => e.clone)) {
+      G.cd.clone = 13;
+      const c = makeUnit("clone", HERO_X + 22, HERO_Y + 10, { team: "ally", clone: true, life: 6.5, facing: "right" });
+      c.dmg = h.dmg * 0.6;
+      G.entities.push(c);
+      burst(c.x, c.y, "#9ad7ff", 8);
+      audio.play("cloth", 0.35);
+      beginCast(h);
+    }
+  }
+
+  function heroAttack(dt) {
+    const h = G.hero;
+    if (!h) return;
+    if (h.hp <= 0) {
+      if (h.clip !== "death") playClip(h, "death");
+      advanceClip(h, dt);
+      return;
+    }
+    advanceClip(h, dt);
+    if (h.cd > 0) h.cd -= dt;
+    if (h.clip === "cast" || h.clip === "attack" || h.clip === "death") return;
+    if (h.cd > 0) return;
+    const aim = aimPoint();
+    h.aimAng = Math.atan2(aim.y - h.y, aim.x - h.x);
+    h.facing = "right";
+    h.cd = Math.max(heroAnims.attack.total / 1000, h.atkCd / mods().aspd);
+    playClip(h, "attack");
+  }
+
+  function updateAlly(e, dt) {
+    if (e.hero) return;
+    if (e.clone) {
+      e.life -= dt;
+      if (e.life <= 0) { e.hp = 0; return; }
+      advanceClip(e, dt);
+      e.cd -= dt;
+      e.anim += dt;
+      if (e.cd <= 0) {
+        const t = nearest(e, enemies(), 140);
+        if (t) {
+          e.cd = e.atkCd;
+          e.state = "attack";
+          e.anim = 0;
+          const ang = Math.atan2(t.y - e.y, t.x - e.x);
+          shoot(e, ang, { speed: 160, dmg: dealt(e), color: "#9ad7ff", life: 0.5 });
+        }
+      } else if (e.anim > 0.2) e.state = "idle";
+      return;
+    }
+    const slot = e.slot;
+    if (e.ranged) {
+      e.x = slot.x;
+      e.y = slot.y;
+      e.cd -= dt;
+      e.anim += dt;
+      const t = nearest(e, enemies(), e.range);
+      if (t && e.cd <= 0) {
+        e.cd = e.atkCd;
+        e.state = "attack";
+        e.anim = 0;
+        shootArc(e, t, dealt(e));
+      } else if (e.anim > 0.25) e.state = "idle";
+      return;
+    }
+    e.cd -= dt;
+    const t = nearest(e, enemies(), 64);
+    if (t && dist(e, t) <= e.range + 2) {
+      e.state = "attack";
+      if (e.cd <= 0) {
+        e.cd = e.atkCd;
+        e.anim = 0;
+        damage(t, dealt(e), { from: e });
+      }
+    } else if (t) {
+      const tx = clamp(t.x, slot.x, slot.x + 14);
+      const ty = clamp(t.y, slot.y - 12, slot.y + 12);
+      step(e, tx, ty, dt);
+      e.state = "move";
+    } else {
+      step(e, slot.x, slot.y, dt);
+      e.state = dist(e, slot) > 2 ? "move" : "idle";
+    }
+    e.anim += dt;
+    e.x = clamp(e.x, slot.x - 2, slot.x + 16);
+    e.y = clamp(e.y, slot.y - 14, slot.y + 14);
+  }
+
+  function step(e, tx, ty, dt) {
+    const dx = tx - e.x;
+    const dy = ty - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const sp = e.speed * (e.root > 0 ? 0 : 1);
+    e.x += (dx / d) * sp * dt;
+    e.y += (dy / d) * sp * dt;
+    if (Math.abs(dx) > 1) e.facing = dx < 0 ? "left" : "right";
+  }
+
+  function updateEnemy(e, dt) {
+    if (e.root > 0) {
+      e.root -= dt;
+      e.state = "idle";
+      e.anim += dt;
+      return;
+    }
+    if (e.burn > 0) {
+      e.burn -= dt;
+      e.burnAcc += dt;
+      if (e.burnAcc > 0.45) {
+        e.burnAcc = 0;
+        damage(e, e.burnDps || 3, { quiet: true });
+        if (e.hp <= 0) return;
+      }
+    }
+    e.cd -= dt;
+    e.anim += dt;
+    const foes = friends();
+    const target = nearest(e, foes, e.ranged ? e.range : 48) || G.hero;
+    if (target && dist(e, target) <= e.range) {
+      e.state = "attack";
+      if (e.cd <= 0) {
+        e.cd = e.atkCd;
+        e.anim = 0;
+        if (e.ranged) {
+          const ang = Math.atan2(target.y - e.y, target.x - e.x);
+          shoot(e, ang, { speed: 90, dmg: e.dmg, color: "#ff5a3c", life: 1.1, trail: true, g: 20 });
+        } else damage(target, e.dmg, { from: e });
+      }
+    } else {
+      const home = target || { x: HERO_X, y: e.y };
+      step(e, home.x, home.y, dt);
+      e.state = "move";
+      e.facing = "left";
+    }
+    e.y = clamp(e.y, 8, VH - 8);
+    e.x = clamp(e.x, -8, VW + 20);
+  }
+
+  function updateShots(dt) {
+    for (const p of G.shots) {
+      p.life -= dt;
+      if (p.g) p.vy += p.g * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.trail) {
+        G.sparks.push({ x: p.x, y: p.y, vx: 0, vy: 0, life: 0.28, color: p.color, s: 1 });
+      }
+      const list = p.team === "enemy" ? friends() : enemies();
+      for (const e of list) {
+        if (p.hit.has(e)) continue;
+        if (Math.hypot(e.x - p.x, e.y - 6 - p.y) < e.r + p.r) {
+          damage(e, p.dmg, { burn: p.burn, from: p });
+          p.hit.add(e);
+          if (p.pierce > 0) p.pierce -= 1;
+          else p.life = 0;
+          if (p.life <= 0) break;
+        }
+      }
+    }
+    G.shots = G.shots.filter((p) => p.life > 0 && p.x > -20 && p.x < VW + 30 && p.y > -30 && p.y < VH + 30);
+  }
+
+  function separate() {
+    const list = G.entities.filter((e) => e.hp > 0 && !e.hold && !e.hero);
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 0.01;
+        const min = a.r + b.r - 1;
+        if (d >= min) continue;
+        const push = (min - d) * 0.35;
+        dx /= d; dy /= d;
+        if (!a.boss) { a.x -= dx * push; a.y -= dy * push; }
+        if (!b.boss) { b.x += dx * push; b.y += dy * push; }
+      }
+    }
+    if (G.hero) { G.hero.x = HERO_X; G.hero.y = HERO_Y; }
+  }
+
+  function finish(win, reason) {
+    if (G.mode === "result") return;
+    G.mode = "result";
+    const bonus = win ? Math.round((10 + G.level.id * 6) * G.level.xianMul) : 0;
+    if (bonus) {
+      save.xian += bonus;
+      G.runXian += bonus;
+    }
+    if (win) {
+      save.cleared[G.level.id] = true;
+      save.stats.clears += 1;
+    }
+    persist();
+    ui.showResult({
+      win, reason, bonus,
+      kills: G.kills,
+      xian: G.runXian,
+      time: G.time,
+      level: G.level,
+      hp: Math.max(0, Math.round(G.hero.hp)),
+    });
+    audio.play(win ? "ui" : "soft", 0.4);
+  }
+
+  function update(dt) {
+    if (G.mode !== "battle") return;
+    G.time += dt;
+    if (!G.bossOut) {
+      G.left -= dt;
+      if (G.left <= 0) {
+        G.left = 0;
+        G.bossOut = true;
+        spawnEnemy("boss");
+        G.shake = 5;
+        audio.play("boss", 0.5);
+      }
+    }
+    for (const k of Object.keys(G.cd)) G.cd[k] = Math.max(0, G.cd[k] - dt);
+    const m = mods();
+    G.blight += dt * G.level.blight;
+    if (G.hero && G.hero.hp > 0) {
+      const n = Math.floor(G.blight);
+      const dps = n * 0.42 * (1 - m.resist);
+      if (dps > 0) G.hero.hp -= dps * dt;
+      if (G.hero.hp <= 0) killHero();
+    }
+    heroAttack(dt);
+    autoCast();
+    for (const e of G.entities) {
+      if (e.hp <= 0 || e.hero) continue;
+      if (e.flash > 0) e.flash -= dt;
+      if (e.team === "ally") updateAlly(e, dt);
+      else updateEnemy(e, dt);
+    }
+    if (G.hero && G.hero.flash > 0) G.hero.flash -= dt;
+    for (const q of G.queue) {
+      q.t -= dt;
+      if (q.t <= 0 && !q.done) {
+        q.done = true;
+        q.run();
+      }
+    }
+    G.queue = G.queue.filter((q) => !q.done);
+    updateShots(dt);
+    if (!G.bossOut) {
+      const prog = 1 - G.left / G.level.duration;
+      G.spawnAcc = (G.spawnAcc || 0) + dt;
+      const interval = Math.max(0.16, 0.42 - prog * 0.22);
+      if (G.spawnAcc >= interval) {
+        G.spawnAcc = 0;
+        const batch = 2 + (prog > 0.3 ? 1 : 0) + (prog > 0.65 ? 2 : 0);
+        for (let i = 0; i < batch; i++) spawnEnemy(pickKind());
+      }
+    }
+    separate();
+    G.entities = G.entities.filter((e) => e.hero || e.hp > 0);
+    G.marks.forEach((mk) => { mk.life -= dt; });
+    G.marks = G.marks.filter((mk) => mk.life > 0);
+    G.sparks.forEach((s) => {
+      s.life -= dt;
+      s.x += (s.vx || 0) * dt;
+      s.y += (s.vy || 0) * dt;
+    });
+    G.sparks = G.sparks.filter((s) => s.life > 0);
+    if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 14);
+    if (G.downT > 0) {
+      G.downT -= dt;
+      if (G.downT <= 0) finish(false, "小圣被妖气和妖怪压倒了");
+    }
+    if (G.winT > 0) {
+      G.winT -= dt;
+      if (G.winT <= 0) finish(true, `${G.level.boss.name}退了`);
+    }
+  }
+
+  function tintOf(img, tint) {
+    const key = (img.src || img.width) + tint;
+    if (tintCache.has(key)) return tintCache.get(key);
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, 0, 0);
+    g.globalCompositeOperation = "source-atop";
+    const color = tint === "bone" ? "rgba(255,220,140,0.45)" : tint === "pale" ? "rgba(180,210,255,0.5)" : tint === "demon" ? "rgba(255,80,40,0.4)" : "rgba(120,220,255,0.35)";
+    g.fillStyle = color;
+    g.fillRect(0, 0, c.width, c.height);
+    tintCache.set(key, c);
+    return c;
+  }
+
+  function drawHeroFrame(e) {
+    const clip = heroAnims[e.clip] || heroAnims.idle;
+    const img = clip.frames[frameIndex(clip, e.clipMs)];
+    if (!img) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, Math.round(e.x - clip.anchor[0]), Math.round(e.y - clip.anchor[1]));
+  }
+
+  function drawUnit(e) {
+    let img;
+    let sx = 0;
+    let sy = 0;
+    let sw = 16;
+    let sh = 16;
+    let flip = false;
+    const state = e.state === "attack" ? "attack" : e.state === "move" ? "move" : "idle";
+    if (e.sheet === "hero") {
+      drawHeroFrame(e);
+      return;
+    } else if (e.sheet === "ally") {
+      img = images[e.sprite];
+      sw = 24; sh = 24;
+      const frame = Math.floor(e.anim * 10) % 4;
+      sx = frame * 24;
+      sy = (state === "attack" ? 1 : 0) * 24;
+    } else if (e.sheet === "boss") {
+      img = images.boss48;
+      sw = 48; sh = 48;
+      const frame = Math.floor(e.anim * 8) % 4;
+      sx = frame * 48;
+      sy = (state === "attack" ? 1 : 0) * 48;
+      flip = true;
+      if (e.tint) img = tintOf(img, e.tint);
+    } else if (e.sheet === "pix16" || e.sheet === "pix32") {
+      img = images[e.sprite];
+      sw = e.sheet === "pix16" ? 16 : 32;
+      sh = sw;
+      const frames = PIX_FRAMES[state] || 4;
+      const frame = Math.floor(e.anim * 8) % frames;
+      sx = frame * sw;
+      sy = (PIX_ROW[state] || 0) * sh;
+      flip = e.facing !== "right";
+    } else if (e.sheet === "tiny") {
+      const book = anims[e.sprite];
+      const face = e.facing === "right" ? "right" : "left";
+      const key = `${state === "attack" ? "attack1" : state}_${face}`;
+      const rects = (book && (book[key] || book[`${state}_left`] || book.idle_left)) || [[0, 0, 16, 16, 120]];
+      const frame = Math.floor(e.anim * 8) % rects.length;
+      const r = rects[frame];
+      img = images[e.sprite === "slime" ? "slime16" : "spore16"];
+      sx = r[0]; sy = r[1]; sw = r[2]; sh = r[3];
+    } else if (e.sheet === "foozle") {
+      const who = e.sprite;
+      const face = e.facing === "right" ? "right" : "left";
+      img = images[`${who}-${face}-${state}`] || images[`${who}-left-idle`];
+      sw = 24; sh = 24;
+      const frames = (FOO_FRAMES[who] && FOO_FRAMES[who][state]) || 6;
+      const frame = Math.floor(e.anim * 10) % frames;
+      sx = frame * 24;
+    }
+    if (!img) return;
+    const dw = sw;
+    const dh = sh;
+    const dx = Math.round(e.x - dw / 2);
+    const dy = Math.round(e.y - dh + 2);
+    ctx.save();
+    if (e.flash > 0) ctx.globalAlpha = 1;
+    if (flip) {
+      ctx.translate(Math.round(e.x), dy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, sx, sy, sw, sh, Math.round(-dw / 2), 0, dw, dh);
+      if (e.flash > 0) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(img, sx, sy, sw, sh, Math.round(-dw / 2), 0, dw, dh);
+      }
+    } else {
+      ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+      if (e.flash > 0) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+      }
+    }
+    ctx.restore();
+    if (e.boss && e.hp > 0) {
+      /* boss hp is in the corner HUD */
+    } else if (e.elite && e.hp < e.hpMax) {
+      ctx.fillStyle = "#22080c";
+      ctx.fillRect(e.x - 7, e.y - sh - 2, 14, 2);
+      ctx.fillStyle = "#e23b3b";
+      ctx.fillRect(e.x - 7, e.y - sh - 2, 14 * (e.hp / e.hpMax), 2);
+    }
+  }
+
+  function drawHourglass(x, y) {
+    ctx.fillStyle = "#f2f2f2";
+    ctx.fillRect(x, y, 7, 1);
+    ctx.fillRect(x, y + 8, 7, 1);
+    ctx.fillRect(x + 1, y + 1, 1, 2);
+    ctx.fillRect(x + 5, y + 1, 1, 2);
+    ctx.fillRect(x + 2, y + 3, 1, 1);
+    ctx.fillRect(x + 4, y + 3, 1, 1);
+    ctx.fillRect(x + 3, y + 4, 1, 1);
+    ctx.fillRect(x + 2, y + 5, 1, 2);
+    ctx.fillRect(x + 4, y + 5, 1, 2);
+    ctx.fillRect(x + 1, y + 7, 5, 1);
+  }
+
+  function drawHud() {
+    const h = G.hero;
+    if (!h) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#0c0c0c";
+    ctx.fillRect(3, 3, 11, 11);
+    ctx.strokeStyle = "#f4f4f4";
+    ctx.strokeRect(3.5, 3.5, 10, 10);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(6, 5, 2, 7);
+    ctx.fillRect(9, 5, 2, 7);
+
+    ctx.fillStyle = "#111";
+    ctx.fillRect(17, 3, 18, 18);
+    const portrait = heroAnims.idle.frames[0];
+    ctx.drawImage(portrait, 14, 4, 16, 16, 18, 4, 16, 16);
+    ctx.strokeStyle = "#eee";
+    ctx.strokeRect(17.5, 3.5, 17, 17);
+
+    const ratio = clamp(h.hp / h.hpMax, 0, 1);
+    ctx.fillStyle = "#14080c";
+    ctx.fillRect(38, 5, 54, 8);
+    ctx.fillStyle = "#d42828";
+    ctx.fillRect(38, 5, Math.round(54 * ratio), 8);
+    ctx.strokeStyle = "#f4f4f4";
+    ctx.strokeRect(38.5, 5.5, 53, 7);
+    ctx.font = '8px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(String(Math.max(0, Math.ceil(h.hp))), 96, 5);
+
+    const n = Math.floor(G.blight);
+    ctx.fillStyle = n >= 6 ? "#e6e25a" : "#d5e07a";
+    ctx.fillText(`妖气 ${n}`, 18, 24);
+    ctx.fillStyle = "#1a1408";
+    ctx.fillRect(18, 34, 62, 3);
+    ctx.fillStyle = "#f0c14a";
+    ctx.fillRect(18, 34, Math.round(62 * ((G.kills % 8) / 8)), 3);
+
+    if (!G.boss || G.boss.hp <= 0) {
+      ctx.fillStyle = "#0c0c0c";
+      ctx.fillRect(VW - 52, 4, 46, 16);
+      ctx.strokeStyle = "#f2f2f2";
+      ctx.strokeRect(VW - 51.5, 4.5, 45, 15);
+      ctx.fillStyle = "#fff";
+      ctx.font = '10px "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif';
+      ctx.textAlign = "right";
+      ctx.fillText(String(Math.max(0, Math.ceil(G.left))), VW - 20, 7);
+      drawHourglass(VW - 16, 7);
+    } else {
+      ctx.fillStyle = "#0c0c0c";
+      ctx.fillRect(VW - 118, 4, 112, 18);
+      ctx.strokeStyle = "#f2f2f2";
+      ctx.strokeRect(VW - 117.5, 4.5, 111, 17);
+      const bimg = tintOf(images.boss48, G.boss.tint || "demon");
+      ctx.drawImage(bimg, 0, 0, 48, 48, VW - 114, 5, 16, 16);
+      const br = clamp(G.boss.hp / G.boss.hpMax, 0, 1);
+      ctx.fillStyle = "#2a080c";
+      ctx.fillRect(VW - 94, 8, 80, 7);
+      ctx.fillStyle = "#e23b3b";
+      ctx.fillRect(VW - 94, 8, Math.round(80 * br), 7);
+      ctx.strokeStyle = "#fff";
+      ctx.strokeRect(VW - 94.5, 8.5, 79, 6);
+    }
+  }
+
+  function icon(id, x, y) {
+    const box = (dx, dy, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x + dx, y + dy, w, h); };
+    if (id === "eye") {
+      box(3, 6, 10, 4, "#ff5530");
+      box(7, 7, 2, 2, "#fff");
+    } else if (id === "burn") {
+      box(6, 3, 4, 6, "#ff8a1e");
+      box(5, 8, 6, 4, "#ffd060");
+    } else if (id === "archers" || id === "volley") {
+      box(4, 3, 1, 10, "#d5e4f4");
+      box(8, 6, 5, 1, "#fff");
+      if (id === "volley") box(8, 4, 5, 1, "#9ad7ff");
+    } else if (id === "hp") {
+      box(4, 5, 3, 3, "#e23b3b");
+      box(9, 5, 3, 3, "#e23b3b");
+      box(5, 8, 6, 4, "#e23b3b");
+    } else if (id === "resist") {
+      box(4, 4, 8, 8, "#203018");
+      box(7, 5, 2, 6, "#b7e07a");
+    } else if (id === "root" || id === "root2") {
+      ctx.strokeStyle = "#67d0ff";
+      ctx.strokeRect(x + 3.5, y + 3.5, 9, 9);
+      if (id === "root2") box(7, 7, 2, 2, "#67d0ff");
+    } else if (id === "giant") {
+      box(3, 3, 10, 10, "#ffb020");
+      box(6, 6, 4, 4, "#fff4c4");
+    } else if (id === "cloud") {
+      box(3, 8, 10, 3, "#fff4c4");
+      box(5, 6, 6, 2, "#fff");
+    } else if (id === "clone") {
+      box(3, 4, 4, 8, "#9ad7ff");
+      box(9, 6, 4, 6, "#dff4ff");
+    } else if (id === "monkeys" || id === "line") {
+      box(5, 4, 6, 5, "#e0b070");
+      box(6, 10, 4, 4, "#8a4e28");
+      if (id === "line") box(2, 8, 2, 4, "#c48848");
+    } else if (id === "sweep") {
+      box(3, 8, 4, 1, "#9af6ff");
+      box(5, 6, 4, 1, "#9af6ff");
+      box(7, 4, 5, 1, "#fff");
+    } else if (id === "bolt") {
+      box(4, 8, 8, 2, "#7ef6ff");
+      box(10, 7, 2, 4, "#fff");
+    } else if (id === "gold") {
+      box(7, 2, 2, 12, "#ffe56a");
+      box(5, 3, 6, 2, "#fff4c4");
+    } else if (id === "atk" || id === "aspd") {
+      box(7, 2, 2, 12, "#ffd36a");
+      box(4, 6, 8, 2, id === "aspd" ? "#fff" : "#ffd36a");
+    } else {
+      box(7, 3, 2, 10, "#c48848");
+      box(4, 11, 8, 2, "#8a5528");
+    }
+  }
+
+  function drawTree() {
+    ctx.fillStyle = "#07080d";
+    ctx.fillRect(0, 0, VW, VH);
+    ctx.save();
+    ctx.translate(Math.round(G.panX), Math.round(G.panY));
+    ctx.strokeStyle = "#8a6a32";
+    ctx.lineWidth = 1;
+    for (const node of NODES) {
+      for (const pid of node.requires || []) {
+        const p = NODES.find((n) => n.id === pid);
+        if (!p) continue;
+        ctx.beginPath();
+        ctx.moveTo(p.x + 8, p.y + 8);
+        ctx.lineTo(node.x + 8, node.y + 8);
+        ctx.strokeStyle = rank(node.id) > 0 ? "#e6c15a" : "#4a3b24";
+        ctx.stroke();
+      }
+    }
+    for (const node of NODES) {
+      const owned = rank(node.id) >= maxRank(node);
+      const partial = rank(node.id) > 0 && !owned;
+      const ready = prereqMet(node) && !owned;
+      ctx.fillStyle = owned || partial ? "#102033" : ready ? "#12141c" : "#0b0c10";
+      ctx.fillRect(node.x, node.y, 16, 16);
+      ctx.strokeStyle = G.selected === node.id ? "#ffffff" : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
+      ctx.strokeRect(node.x + 0.5, node.y + 0.5, 15, 15);
+      if (!prereqMet(node) && rank(node.id) <= 0) {
+        ctx.fillStyle = "#666";
+        ctx.font = "10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("?", node.x + 8, node.y + 9);
+      } else icon(node.icon, node.x, node.y);
+      if ((node.max || 1) > 1 && rank(node.id) > 0) {
+        ctx.fillStyle = "#e6c15a";
+        for (let i = 0; i < rank(node.id); i++) ctx.fillRect(node.x + 2 + i * 3, node.y + 14, 2, 1);
+      }
+    }
+    ctx.restore();
+    const label = `${save.xian} 仙缘`;
+    ctx.font = '10px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const w = Math.max(72, label.length * 10);
+    const x = Math.round((VW - w) / 2);
+    ctx.fillStyle = "#0c0c0c";
+    ctx.fillRect(x, VH - 20, w, 16);
+    ctx.strokeStyle = "#e6c15a";
+    ctx.strokeRect(x + 0.5, VH - 19.5, w - 1, 15);
+    ctx.fillStyle = "#f0c14a";
+    ctx.fillText(label, VW / 2, VH - 17);
+  }
+
+  function drawBattle() {
+    ctx.save();
+    if (G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
+    if (G.bg) ctx.drawImage(G.bg, 0, 0);
+    else { ctx.fillStyle = "#121614"; ctx.fillRect(0, 0, VW, VH); }
+    for (const mk of G.marks) {
+      ctx.beginPath();
+      ctx.arc(mk.x, mk.y, mk.r, 0, Math.PI * 2);
+      ctx.strokeStyle = mk.color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const list = G.entities.filter((e) => e.hp > 0 || e.hero).slice().sort((a, b) => a.y - b.y);
+    for (const e of list) {
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(e.x, e.y, Math.max(3, e.r * 0.8), Math.max(2, e.r * 0.35), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const e of list) drawUnit(e);
+    for (const s of G.sparks) {
+      if (s.bolt) {
+        ctx.strokeStyle = s.color;
+        ctx.globalAlpha = clamp(s.life * 5, 0, 1);
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.globalAlpha = clamp(s.life * 4, 0, 1);
+        ctx.fillStyle = s.color;
+        ctx.fillRect(Math.round(s.x), Math.round(s.y), s.s, s.s);
+        ctx.globalAlpha = 1;
+      }
+    }
+    for (const p of G.shots) {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 2);
+    }
+    if (G.hero && G.hero.hp > 0) {
+      const focus = nearest(G.hero, enemies(), 200);
+      const aim = aimPoint();
+      const cx = focus ? focus.x : aim.x;
+      const cy = focus ? focus.y - 4 : aim.y;
+      ctx.beginPath();
+      ctx.arc(cx, cy, focus ? 12 : 8, 0, Math.PI * 2);
+      ctx.strokeStyle = "#7ef6ff";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    drawHud();
+  }
+
+  function draw() {
+    ctx.imageSmoothingEnabled = false;
+    if (G.mode === "tree") drawTree();
+    else {
+      if (!bgs[1]) ensureBgs();
+      if (G.mode === "levels") {
+        ctx.drawImage(bgs[1], 0, 0);
+      } else drawBattle();
+    }
+  }
+
+  function pt(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * VW,
+      y: ((e.clientY - rect.top) / rect.height) * VH,
+    };
+  }
+
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    const p = pt(e);
+    if (G.mode === "battle" && p.x < 16 && p.y < 16) {
+      ui.pause();
+      return;
+    }
+    if (G.mode === "tree") {
+      drag = { x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY, moved: false };
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    G.pointer = pt(e);
+    G.pointerIn = true;
+    if (!drag || G.mode !== "tree") return;
+    const rect = canvas.getBoundingClientRect();
+    const dx = ((e.clientX - drag.x) / rect.width) * VW;
+    const dy = ((e.clientY - drag.y) / rect.height) * VH;
+    if (Math.hypot(dx, dy) > 3) drag.moved = true;
+    G.panX = drag.panX + dx;
+    G.panY = drag.panY + dy;
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (drag && !drag.moved && G.mode === "tree") {
+      const p = pt(e);
+      const wx = p.x - G.panX;
+      const wy = p.y - G.panY;
+      for (const node of NODES) {
+        if (wx >= node.x - 3 && wx <= node.x + 19 && wy >= node.y - 3 && wy <= node.y + 19) {
+          G.selected = node.id;
+          ui.showDetail(node);
+          audio.play("click", 0.3);
+          break;
+        }
+      }
+    }
+    drag = null;
+  });
+  canvas.addEventListener("pointerleave", () => { G.pointerIn = false; });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") ui.pause();
+    if (e.key.toLowerCase() === "m") ui.mute();
+  });
+
+  let last = 0;
+  function frame(ts) {
+    const dt = Math.min(0.034, last ? (ts - last) / 1000 : 0.016);
+    last = ts;
+    if (G.mode === "tree") G.time += dt;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function boot() {
+    ensureBgs();
+    G.mode = "levels";
+    G.bg = bgs[1];
+    ui.showLevels();
+    requestAnimationFrame(frame);
+  }
+
+  function openTree() {
+    G.mode = "tree";
+    ui.showTree();
+    const node = NODES.find((n) => n.id === G.selected) || NODES[1];
+    ui.showDetail(node);
+  }
+
+  function buy(id) {
+    const res = tryBuy(id);
+    audio.play(res.ok ? "ui" : "ui2", 0.4);
+    const node = NODES.find((n) => n.id === id);
+    if (node) ui.showDetail(node);
+    return res;
+  }
+
+  return {
+    boot, startLevel, openTree, buy, G,
+    toLevels() { G.mode = "levels"; ui.showLevels(); },
+    resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
+    pause() { if (G.mode === "battle") { G.mode = "paused"; ui.showPause(); } },
+  };
+}
