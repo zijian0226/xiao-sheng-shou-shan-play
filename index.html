@@ -6,6 +6,14 @@
   <title>小圣守山</title>
   <link rel="icon" href="assets/ui/heart.png" />
   <link rel="stylesheet" href="css/game.css" />
+  <script>
+    function fitStage() {
+      var scale = Math.max(1, Math.floor(Math.min(window.innerWidth / 480, window.innerHeight / 270)));
+      document.documentElement.style.setProperty("--px", String(scale));
+    }
+    fitStage();
+    window.addEventListener("resize", fitStage);
+  </script>
 </head>
 <body>
   <div id="stage">
@@ -29,10 +37,18 @@
       <button type="button" class="back" id="tree-back">返回</button>
       <p id="tree-hint">拖拽平移 · 点节点查看</p>
       <aside id="detail" class="hidden">
-        <h2 id="detail-name">神通</h2>
+        <div class="detail-head">
+          <canvas id="detail-icon" width="24" height="24"></canvas>
+          <h2 id="detail-name">神通</h2>
+        </div>
         <p id="detail-desc"></p>
         <p id="detail-cost"></p>
         <button type="button" class="btn" id="detail-buy">点亮</button>
+      </aside>
+      <aside id="tree-dock">
+        <strong id="dock-name">幽林山道</strong>
+        <span id="dock-note"></span>
+        <button type="button" class="btn" id="dock-go">进入战场</button>
       </aside>
       <button type="button" class="texty" id="btn-reset">清除修行</button>
     </div>
@@ -49,13 +65,22 @@
     </section>
 
     <section id="screen-result" class="overlay hidden">
-      <div class="dialog">
+      <div class="dialog" id="result-win">
         <p class="eyebrow" id="result-kicker">结算</p>
         <h2 id="result-title">守住了</h2>
         <p id="result-reason"></p>
         <ul id="result-stats"></ul>
         <p class="keep">仙缘和已点神通会留下。</p>
         <div class="menu-actions" id="result-actions"></div>
+      </div>
+      <div id="result-fail" class="fail-band hidden">
+        <p class="fail-end" id="fail-end">此战已终</p>
+        <p class="fail-line" id="fail-line">山门仍未守住</p>
+        <p class="fail-xian" id="fail-xian">获得仙缘：0</p>
+        <div class="fail-actions">
+          <button type="button" class="btn" id="fail-back">返回选关</button>
+          <button type="button" class="btn" id="fail-again">再战一场</button>
+        </div>
       </div>
     </section>
   </div>

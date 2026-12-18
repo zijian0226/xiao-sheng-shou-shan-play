@@ -1,4 +1,4 @@
-import { LEVELS, save, resetSave, rank, prereqMet, nextCost, maxRank } from "./data.js";
+import { LEVELS, NODES, NODE_SIZE, save, resetSave, rank, prereqMet, nextCost, maxRank, suggestedLevel } from "./data.js";
 
 export function createUI(audio) {
   const $ = (id) => document.getElementById(id);
@@ -22,10 +22,13 @@ export function createUI(audio) {
       const kicker = document.createElement("em");
       kicker.textContent = `第 ${level.id} 关`;
       const name = document.createElement("strong");
-      name.textContent = level.name;
+      name.classList.add("fit-text");
+      fillKeep(name, level.name, 120, '12px "Fusion Pixel 12"');
       const blight = document.createElement("span");
+      blight.className = "keep";
       blight.textContent = `妖气侵蚀 +${level.blight.toFixed(2)}/秒`;
       const mul = document.createElement("span");
+      mul.className = "keep";
       mul.textContent = `仙缘 ×${level.xianMul}`;
       const state = document.createElement("i");
       state.textContent = save.cleared[level.id] ? "已守住" : open ? "可挑战" : "未开启";
@@ -39,33 +42,154 @@ export function createUI(audio) {
     }
   }
 
+  let detailNode = null;
+
+  function overlaps(a, b) {
+    return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+  }
+
+  function placeDetail() {
+    const node = detailNode;
+    const panel = $("detail");
+    if (!node || !game || panel.classList.contains("hidden")) return;
+    const stage = document.getElementById("stage");
+    const sw = stage.clientWidth;
+    const sh = stage.clientHeight;
+    const nx = ((node.x + game.G.panX) / 480) * sw;
+    const ny = ((node.y + game.G.panY) / 270) * sh;
+    const nw = (NODE_SIZE / 480) * sw;
+    const nh = (NODE_SIZE / 270) * sh;
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const gap = Math.max(6, (6 / 480) * sw);
+    const obstacles = ["tree-dock", "btn-reset", "tree-back"].map((id) => {
+      const el = $(id);
+      return {
+        left: el.offsetLeft,
+        top: el.offsetTop,
+        right: el.offsetLeft + el.offsetWidth,
+        bottom: el.offsetTop + el.offsetHeight,
+      };
+    });
+    const dockBox = obstacles[0];
+    const preferTop = Math.max(4, Math.min(ny + nh / 2 - ph / 2, sh - ph - 4));
+    const spots = [
+      { left: nx + nw + gap, top: preferTop },
+      { left: nx - gap - pw, top: preferTop },
+      { left: nx + nw + gap, top: dockBox.top - ph - 8 },
+      { left: nx - gap - pw, top: dockBox.top - ph - 8 },
+    ];
+    const box = (spot) => ({ left: spot.left, top: spot.top, right: spot.left + pw, bottom: spot.top + ph });
+    const inside = (spot) => spot.left >= 4 && spot.top >= 4 && spot.left + pw <= sw - 4 && spot.top + ph <= sh - 4;
+    const clearOf = (spot) => obstacles.every((obstacle) => !overlaps(box(spot), obstacle));
+    let chosen = spots.find((spot) => inside(spot) && clearOf(spot));
+    if (!chosen) {
+      chosen = spots.find(inside) || { left: 4, top: 4 };
+      if (!clearOf(chosen)) chosen = { left: Math.max(4, chosen.left), top: Math.max(4, dockBox.top - ph - 8) };
+    }
+    panel.style.left = `${Math.round(chosen.left)}px`;
+    panel.style.top = `${Math.round(chosen.top)}px`;
+  }
+
   function showDetail(node) {
+    detailNode = node;
     const panel = $("detail");
     panel.classList.remove("hidden");
     const have = rank(node.id);
     const cost = nextCost(node);
     const buy = $("detail-buy");
     const locked = !prereqMet(node) && have <= 0;
+    const owned = have >= maxRank(node);
     $("detail-name").textContent = locked ? "？" : node.name;
-    $("detail-desc").textContent = locked ? "点亮前置之后才会显形。" : node.desc;
+    $("detail-desc").classList.add("fit-text");
+    fillKeep($("detail-desc"), locked ? "点亮前置之后才会显形。" : node.desc, 176, '8px "Fusion Pixel 8"');
+    const costEl = $("detail-cost");
+    costEl.classList.add("fit-text", "keep-gap");
     if (locked) {
-      $("detail-cost").textContent = "尚未点亮前置";
-      buy.disabled = true;
-      buy.textContent = "未开启";
-    } else if (have >= maxRank(node)) {
-      $("detail-cost").textContent = have > 1 ? `已点 ${have}/${maxRank(node)} · 圆满` : "已领悟";
-      buy.disabled = true;
-      buy.textContent = "圆满";
+      fillKeep(costEl, "前置未点亮", 176, '8px "Fusion Pixel 8"');
+      buy.classList.add("hidden");
+    } else if (owned) {
+      fillKeep(costEl, "已点亮", 176, '8px "Fusion Pixel 8"');
+      buy.classList.add("hidden");
     } else {
-      $("detail-cost").textContent = `消耗 ${cost} 仙缘 · ${have}/${maxRank(node)}`;
+      fillKeep(costEl, `可点亮 · 消耗 ${cost} 仙缘`, 176, '8px "Fusion Pixel 8"');
+      buy.classList.remove("hidden");
       buy.disabled = false;
-      buy.textContent = have > 0 ? "再点一层" : "点亮";
+      buy.textContent = "点亮";
     }
+    if (game) game.paintNodeIcon($("detail-icon"), node);
     buy.onclick = () => {
       const res = game.buy(node.id);
-      if (!res.ok) $("detail-cost").textContent = res.reason;
       showDetail(node);
+      if (!res.ok) fillKeep($("detail-cost"), res.reason, 176, '8px "Fusion Pixel 8"');
     };
+    placeDetail();
+  }
+
+  function textWidth(text, font) {
+    const canvas = textWidth.canvas || (textWidth.canvas = document.createElement("canvas"));
+    const g = canvas.getContext("2d");
+    g.font = font;
+    return g.measureText(text).width;
+  }
+
+  function breakClause(text, maxWidth, font) {
+    const out = [];
+    let rest = text.trim();
+    while (rest) {
+      if (textWidth(rest, font) <= maxWidth) {
+        out.push(rest);
+        break;
+      }
+      let cut = rest.length;
+      while (cut > 1 && textWidth(rest.slice(0, cut), font) > maxWidth) cut -= 1;
+      const head = rest.slice(0, cut);
+      let mark = -1;
+      for (const punct of ["。", "！", "？", "；", "，", "、"]) {
+        mark = Math.max(mark, head.lastIndexOf(punct));
+      }
+      if (mark >= 3) cut = mark + 1;
+      const tail = rest.length - cut;
+      if (tail > 0 && tail <= 2 && cut > 6) cut -= 2;
+      if (cut < 1) cut = 1;
+      out.push(rest.slice(0, cut));
+      rest = rest.slice(cut).trim();
+    }
+    return out.filter(Boolean);
+  }
+
+  function fillKeep(el, text, maxWidth, font) {
+    const clauses = text.split(/\s*·\s*/).map((part) => part.trim()).filter(Boolean);
+    const pieces = clauses.flatMap((clause) => breakClause(clause, maxWidth, font));
+    const sep = text.includes("·") ? " · " : "";
+    el.replaceChildren();
+    let group = [];
+    let width = 0;
+    const flush = () => {
+      if (!group.length) return;
+      const span = document.createElement("span");
+      span.className = "keep";
+      span.textContent = group.join(sep);
+      el.append(span);
+      group = [];
+      width = 0;
+    };
+    for (const piece of pieces) {
+      const gap = group.length ? textWidth(sep, font) : 0;
+      const w = textWidth(piece, font);
+      if (group.length && width + gap + w > maxWidth) flush();
+      group.push(piece);
+      width += (group.length > 1 ? gap : 0) + w;
+    }
+    flush();
+  }
+
+  function refreshDock() {
+    const level = suggestedLevel();
+    $("dock-name").textContent = level.name;
+    const note = $("dock-note");
+    note.classList.add("dock-note", "fit-text", "keep-gap");
+    fillKeep(note, `妖气 +${level.blight.toFixed(2)}/秒 · 仙缘 ×${level.xianMul}`, 156, '8px "Fusion Pixel 8"');
   }
 
   function button(text, fn) {
@@ -90,9 +214,16 @@ export function createUI(audio) {
     $("btn-reset").addEventListener("click", () => {
       if (!confirm("清除本机的仙缘、神通和通关记录？")) return;
       resetSave();
-      const node = { id: "bolt", name: "棒气弹", desc: "朝鼠标连续射出棒气。指针离开战场时锁定最近的敌人。", requires: ["staff"], cost: 0, start: true };
-      showDetail(node);
+      refreshDock();
+      showDetail(NODES.find((n) => n.id === "vajra"));
     });
+    $("dock-go").addEventListener("click", () => {
+      audio.unlock();
+      const level = suggestedLevel();
+      api.startLevel(level.id);
+    });
+    $("fail-back").addEventListener("click", () => api.toLevels());
+    $("fail-again").addEventListener("click", () => api.startLevel(api.G.level.id));
     $("btn-resume").addEventListener("click", () => api.resume());
     $("btn-retreat").addEventListener("click", () => api.toLevels());
   }
@@ -100,6 +231,7 @@ export function createUI(audio) {
   return {
     bind,
     showDetail,
+    followDetail() { placeDetail(); },
     showLevels() {
       hideAll();
       renderLevels();
@@ -108,6 +240,7 @@ export function createUI(audio) {
     },
     showTree() {
       hideAll();
+      refreshDock();
       $("tree-ui").classList.remove("hidden");
     },
     showBattle() {
@@ -118,27 +251,47 @@ export function createUI(audio) {
     },
     showResult(r) {
       hideAll();
-      $("screen-result").classList.remove("hidden");
-      $("result-kicker").textContent = r.level.name;
-      $("result-title").textContent = r.win ? "守住了" : "没守住";
-      $("result-reason").textContent = r.reason;
-      const stats = $("result-stats");
-      stats.replaceChildren();
-      for (const [k, v] of [["击破", String(r.kills)], ["本局仙缘", `+${r.xian}`], ["剩余生命", String(r.hp)], ["鏖战", `${Math.round(r.time)} 秒`]]) {
-        const li = document.createElement("li");
-        const a = document.createElement("span");
-        a.textContent = k;
-        const b = document.createElement("b");
-        b.textContent = v;
-        li.append(a, b);
-        stats.append(li);
+      const screen = $("screen-result");
+      screen.classList.remove("win", "fail");
+      if (r.win) {
+        screen.classList.add("win");
+        $("result-win").classList.remove("hidden");
+        $("result-fail").classList.add("hidden");
+        $("result-kicker").textContent = r.level.name;
+        $("result-title").textContent = "守住了";
+        $("result-reason").textContent = r.reason;
+        const stats = $("result-stats");
+        stats.replaceChildren();
+        for (const [k, v] of [["击破", String(r.kills)], ["本局仙缘", `+${r.xian}`], ["剩余生命", String(r.hp)], ["鏖战", `${Math.round(r.time)} 秒`]]) {
+          const li = document.createElement("li");
+          const a = document.createElement("span");
+          a.textContent = k;
+          const b = document.createElement("b");
+          b.textContent = v;
+          li.append(a, b);
+          stats.append(li);
+        }
+        const actions = $("result-actions");
+        actions.replaceChildren();
+        actions.append(button("再守一次", () => game.startLevel(r.level.id)));
+        if (r.level.id < 3) actions.append(button("下一关", () => game.startLevel(r.level.id + 1)));
+        actions.append(button("神通修行", () => game.openTree()));
+        actions.append(button("返回选关", () => game.toLevels()));
+      } else {
+        screen.classList.add("fail");
+        $("result-win").classList.add("hidden");
+        $("result-fail").classList.remove("hidden");
+        for (const [id, text, font, width] of [
+          ["fail-end", "此战已终", '12px "Fusion Pixel 12"', 144],
+          ["fail-line", "山门仍未守住", '8px "Fusion Pixel 8"', 144],
+          ["fail-xian", `获得仙缘：${r.xian}`, '12px "Fusion Pixel 12"', 144],
+        ]) {
+          const el = $(id);
+          el.classList.add("fit-text");
+          fillKeep(el, text, width, font);
+        }
       }
-      const actions = $("result-actions");
-      actions.replaceChildren();
-      actions.append(button(r.win ? "再守一次" : "重修本关", () => game.startLevel(r.level.id)));
-      if (r.win && r.level.id < 3) actions.append(button("下一关", () => game.startLevel(r.level.id + 1)));
-      actions.append(button("神通修行", () => game.openTree()));
-      actions.append(button("返回选关", () => game.toLevels()));
+      screen.classList.remove("hidden");
     },
     pause() {
       if (!game) return;

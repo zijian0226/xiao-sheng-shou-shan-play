@@ -23,12 +23,15 @@
 | `assets/sprites/px/slime.png` `sporeling.png` 及同名 json | 16px 史莱姆、孢子妖 | [Tiny Tileset — Top-Down Monsters LITE](https://tinytileset.itch.io/top-down-monsters-free) 的 32px 表做了整数缩小 | 可免费用于游戏，不要单独当素材包或 NFT 再卖。见 `assets/licenses/tinytileset-monsters-readme.md` |
 | `assets/sprites/elite-skel/` `elite-bow/` | 24px 精英骷髅兵、骷髅弓手 | [Foozle Skeleton Grunt](https://foozlecc.itch.io/lucifer-skeleton-grunt-enemy)、[Hunter](https://foozlecc.itch.io/lucifer-skeleton-hunter-enemy) | CC0。原 48px 条带仍留在 `assets/sprites/grunt` 和 `hunter` |
 | `assets/maps/battlefield.png` | 当前战场背景。选定的 32 色像素地图，480×270，原尺寸绘制，不缩放、不重新量化 | 用户选定稿 | 项目内使用 |
+| `assets/icons/skills/` | 16 张神通图标，24×24，每张最多 16 色。树上和详情里按原始像素 1:1 绘制，不缩放、不重新调色。没有新图的召唤节点仍用原来的 16×16 图案，居中放在 24×24 框里 | 用户选定稿 | 项目内使用 |
 | `assets/tiles/town.png` | 早期程序铺地用过，当前战场不再绘制 | [Free RPG Town & World Tileset](https://arslaneren-dev.itch.io/free-rpg-town-world-tileset-16x16) | CC0 |
 | `assets/props/pine_tree.png` 等 | 早期边缘装饰，当前战场不再叠加 | 同上 | CC0 |
 | `assets/props/prop_peach_tree.png` `prop_bamboo_cluster.png` | 早期边缘点缀，当前战场不再叠加 | [Guofeng Tea House](https://ann96619.itch.io/guofeng-tea-house-courtyard-free-32x32-pixel-art-starter-pack) | 可免费用于游戏，不要把原图单独再发行。见 `assets/licenses/guofeng-license.txt` |
 | `assets/ui/` | 选关和神通页的像素框感；战斗 HUD 主要是画布上的色块 | [Pixemith Free Pixel UI Pack](https://arslaneren-dev.itch.io/free-pixel-ui-pack) | CC0 |
 | `assets/vfx/sword-slash.png` `fire-0*.png` | 已下载备用。战斗里的棒气、箭尾、虚线圈是按 480 网格画的亮色像素，避免把 64px 特效硬缩出混颗粒 | [像素挥砍](https://opengameart.org/content/pixel-art-sword-slash-effect)、[Weapon Slash](https://opengameart.org/content/weapon-slash-effect) | CC0 |
 | `assets/audio/` | 命中、射击、界面 | [Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds)、[RPG Audio](https://kenney.nl/assets/rpg-audio) | CC0 |
+| `assets/fonts/fusion-pixel-8-zh_hans.woff2` `fusion-pixel-8-latin.woff2` | 8px 界面和战斗 HUD。简体中文与拉丁数字分开子集 | [融合像素字体 Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font) 2026.11.10，比例体 | SIL Open Font License 1.1。可随游戏分发，不要把字体单独拿去卖。全文见 `assets/fonts/OFL.txt` |
+| `assets/fonts/fusion-pixel-12-zh_hans.woff2` `fusion-pixel-12-latin.woff2` | 12px 标题、关卡名、失败结算的仙缘行、神通名 | 同上 | 同上 |
 
 ## 自制，可直接换 PNG
 

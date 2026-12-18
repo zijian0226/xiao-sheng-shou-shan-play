@@ -1,9 +1,11 @@
 import {
-  KINDS, LEVELS, NODES, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
+  KINDS, LEVELS, NODES, NODE_SIZE, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
 } from "./data.js";
 
 const HERO_X = 68;
 const HERO_Y = 136;
+const FONT8 = '8px "Fusion Pixel 8"';
+const FONT12 = '12px "Fusion Pixel 12"';
 
 const PIX_ROW = { idle: 0, move: 1, attack: 2, hurt: 3, death: 4 };
 const PIX_FRAMES = { idle: 4, move: 4, attack: 6, hurt: 3, death: 6 };
@@ -35,9 +37,9 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ended: false,
     pointer: { x: 200, y: 136 },
     pointerIn: false,
-    panX: 4,
-    panY: 4,
-    selected: "bolt",
+    panX: 0,
+    panY: 0,
+    selected: "vajra",
     cd: {},
     shake: 0,
     bg: null,
@@ -271,6 +273,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     G.shake = 0;
     G.cd = { sweep: 1.2, eye: 2, root: 2.4, clone: 3, cloud: 2, giant: 4 };
     G.bg = bgs[level.id];
+    save.last = level.id;
+    persist();
     deploy();
     for (let i = 0; i < 10; i++) spawnEnemy(pickKind(), 130 + Math.random() * 70);
     for (let i = 0; i < 26; i++) spawnEnemy(pickKind(), 220 + Math.random() * 250);
@@ -878,7 +882,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.strokeStyle = on ? "#ffe56a" : "#c8b48a";
     ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
     ctx.fillStyle = on ? "#ffe56a" : "#f3e6c2";
-    ctx.font = '8px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    ctx.font = FONT8;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 1);
@@ -888,7 +892,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.save();
     drawPixelButton(SPEED_BTN, `${G.speed || 1}×`, (G.speed || 1) !== 1);
     // 调试打开时只高亮按钮，不在画面上写说明。
-    // 以后的调试从 debugEntry() 接入。这个开关本身不改神通费用。
+    // 开启后仙缘按无限处理：已满足前置的节点可以白点，存档里的仙缘数字不改。
     drawPixelButton(DEBUG_BTN, "调试", G.debug);
     ctx.restore();
   }
@@ -936,7 +940,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.fillRect(38, 5, Math.round(54 * ratio), 8);
     ctx.strokeStyle = "#f4f4f4";
     ctx.strokeRect(38.5, 5.5, 53, 7);
-    ctx.font = '8px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    ctx.font = FONT8;
     ctx.fillStyle = "#fff";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
@@ -956,7 +960,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       ctx.strokeStyle = "#f2f2f2";
       ctx.strokeRect(VW - 51.5, 4.5, 45, 15);
       ctx.fillStyle = "#fff";
-      ctx.font = '10px "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif';
+      ctx.font = FONT8;
       ctx.textAlign = "right";
       ctx.fillText(String(Math.max(0, Math.ceil(G.left))), VW - 20, 7);
       drawHourglass(VW - 16, 7);
@@ -978,8 +982,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     if (G.mode === "battle") drawBattleTools();
   }
 
-  function icon(id, x, y) {
-    const box = (dx, dy, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x + dx, y + dy, w, h); };
+  function icon(id, x, y, g = ctx) {
+    const box = (dx, dy, w, h, c) => { g.fillStyle = c; g.fillRect(x + dx, y + dy, w, h); };
     if (id === "eye") {
       box(3, 6, 10, 4, "#ff5530");
       box(7, 7, 2, 2, "#fff");
@@ -998,8 +1002,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       box(4, 4, 8, 8, "#203018");
       box(7, 5, 2, 6, "#b7e07a");
     } else if (id === "root" || id === "root2") {
-      ctx.strokeStyle = "#67d0ff";
-      ctx.strokeRect(x + 3.5, y + 3.5, 9, 9);
+      g.strokeStyle = "#67d0ff";
+      g.strokeRect(x + 3.5, y + 3.5, 9, 9);
       if (id === "root2") box(7, 7, 2, 2, "#67d0ff");
     } else if (id === "giant") {
       box(3, 3, 10, 10, "#ffb020");
@@ -1047,20 +1051,55 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     }
   }
 
+  function drawNodeFace(g, node, x = node.x, y = node.y) {
+    g.imageSmoothingEnabled = false;
+    if (node.art && images[node.art]) {
+      g.drawImage(images[node.art], x, y);
+      return;
+    }
+    icon(node.icon, x + 4, y + 4, g);
+  }
+
+  function throughNode(x1, y1, x2, y2, skip) {
+    let n = 0;
+    for (const node of NODES) {
+      if (skip.has(node)) continue;
+      const cx = node.x + NODE_SIZE / 2;
+      const cy = node.y + NODE_SIZE / 2;
+      if (x1 === x2 && cx === x1 && cy > Math.min(y1, y2) && cy < Math.max(y1, y2)) n += 1;
+      if (y1 === y2 && cy === y1 && cx > Math.min(x1, x2) && cx < Math.max(x1, x2)) n += 1;
+    }
+    return n;
+  }
+
+  function orthoLink(parent, node) {
+    const ax = parent.x + NODE_SIZE / 2;
+    const ay = parent.y + NODE_SIZE / 2;
+    const bx = node.x + NODE_SIZE / 2;
+    const by = node.y + NODE_SIZE / 2;
+    if (ax === bx || ay === by) return [[ax, ay, bx, by]];
+    const skip = new Set([parent, node]);
+    const viaParent = [[bx, by, ax, by], [ax, by, ax, ay]];
+    const viaChild = [[bx, by, bx, ay], [bx, ay, ax, ay]];
+    const cost = (segs) => segs.reduce((sum, seg) => sum + throughNode(seg[0], seg[1], seg[2], seg[3], skip), 0);
+    return cost(viaParent) <= cost(viaChild) ? viaParent : viaChild;
+  }
+
   function drawTree() {
     ctx.fillStyle = "#07080d";
     ctx.fillRect(0, 0, VW, VH);
     ctx.save();
     ctx.translate(Math.round(G.panX), Math.round(G.panY));
-    ctx.strokeStyle = "#8a6a32";
     ctx.lineWidth = 1;
     for (const node of NODES) {
       for (const pid of node.requires || []) {
-        const p = NODES.find((n) => n.id === pid);
-        if (!p) continue;
+        const parent = NODES.find((n) => n.id === pid);
+        if (!parent) continue;
         ctx.beginPath();
-        ctx.moveTo(p.x + 8, p.y + 8);
-        ctx.lineTo(node.x + 8, node.y + 8);
+        for (const [x1, y1, x2, y2] of orthoLink(parent, node)) {
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+        }
         ctx.strokeStyle = rank(node.id) > 0 ? "#e6c15a" : "#4a3b24";
         ctx.stroke();
       }
@@ -1070,24 +1109,26 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       const partial = rank(node.id) > 0 && !owned;
       const ready = prereqMet(node) && !owned;
       ctx.fillStyle = owned || partial ? "#102033" : ready ? "#12141c" : "#0b0c10";
-      ctx.fillRect(node.x, node.y, 16, 16);
-      ctx.strokeStyle = G.selected === node.id ? "#ffffff" : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
-      ctx.strokeRect(node.x + 0.5, node.y + 0.5, 15, 15);
+      ctx.fillRect(node.x, node.y, NODE_SIZE, NODE_SIZE);
       if (!prereqMet(node) && rank(node.id) <= 0) {
         ctx.fillStyle = "#666";
-        ctx.font = "10px sans-serif";
+        ctx.font = FONT8;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("?", node.x + 8, node.y + 9);
-      } else icon(node.icon, node.x, node.y);
+        ctx.fillText("?", node.x + NODE_SIZE / 2, node.y + NODE_SIZE / 2 + 1);
+      } else drawNodeFace(ctx, node);
+      ctx.strokeStyle = G.selected === node.id ? "#ffffff" : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
+      // 描边画在 24px 格子外侧，不盖住图标自己的像素。
+      ctx.strokeRect(node.x - 0.5, node.y - 0.5, NODE_SIZE + 1, NODE_SIZE + 1);
       if ((node.max || 1) > 1 && rank(node.id) > 0) {
         ctx.fillStyle = "#e6c15a";
-        for (let i = 0; i < rank(node.id); i++) ctx.fillRect(node.x + 2 + i * 3, node.y + 14, 2, 1);
+        for (let i = 0; i < rank(node.id); i++) ctx.fillRect(node.x + 2 + i * 3, node.y + NODE_SIZE - 2, 2, 1);
       }
     }
     ctx.restore();
-    const label = `${save.xian} 仙缘`;
-    ctx.font = '10px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    // 调试时只把余额显示成无限。save.xian 仍是真实数字，关闭调试后照常扣费。
+    const label = G.debug ? "无限仙缘" : `${save.xian} 仙缘`;
+    ctx.font = FONT12;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const w = Math.max(72, label.length * 10);
@@ -1201,6 +1242,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     if (Math.hypot(dx, dy) > 3) drag.moved = true;
     G.panX = drag.panX + dx;
     G.panY = drag.panY + dy;
+    ui.followDetail();
   });
   canvas.addEventListener("pointerup", (e) => {
     if (drag && !drag.moved && G.mode === "tree") {
@@ -1208,7 +1250,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       const wx = p.x - G.panX;
       const wy = p.y - G.panY;
       for (const node of NODES) {
-        if (wx >= node.x - 3 && wx <= node.x + 19 && wy >= node.y - 3 && wy <= node.y + 19) {
+        if (wx >= node.x && wx < node.x + NODE_SIZE && wy >= node.y && wy < node.y + NODE_SIZE) {
           G.selected = node.id;
           ui.showDetail(node);
           audio.play("click", 0.3);
@@ -1245,13 +1287,15 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   function openTree() {
     G.mode = "tree";
+    G.panX = 0;
+    G.panY = 0;
     ui.showTree();
     const node = NODES.find((n) => n.id === G.selected) || NODES[1];
     ui.showDetail(node);
   }
 
   function buy(id) {
-    const res = tryBuy(id);
+    const res = tryBuy(id, { free: !!G.debug });
     audio.play(res.ok ? "ui" : "ui2", 0.4);
     const node = NODES.find((n) => n.id === id);
     if (node) ui.showDetail(node);
@@ -1260,9 +1304,24 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   return {
     boot, startLevel, openTree, buy, G,
+    paintNodeIcon(canvasEl, node) {
+      const g = canvasEl.getContext("2d");
+      g.imageSmoothingEnabled = false;
+      g.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      g.fillStyle = "#12141c";
+      g.fillRect(0, 0, NODE_SIZE, NODE_SIZE);
+      const locked = !prereqMet(node) && rank(node.id) <= 0;
+      if (locked) {
+        g.fillStyle = "#888";
+        g.font = FONT8;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText("?", NODE_SIZE / 2, NODE_SIZE / 2 + 1);
+      } else drawNodeFace(g, node, 0, 0);
+    },
     toLevels() { G.mode = "levels"; ui.showLevels(); },
     resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
-    // 调试入口。enabled 为真时按钮高亮；具体调试项以后再接，不限于费用。
+    // 调试入口。enabled 为真时按钮高亮，点神通不扣仙缘；不改存档里的仙缘数字。
     debugEntry() {
       return { enabled: !!G.debug, speed: G.speed || 1 };
     },

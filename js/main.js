@@ -21,6 +21,14 @@ const files = {
   cultist: "assets/sprites/px/cultist.png",
   ogre: "assets/sprites/px/ogre.png",
 };
+for (const name of [
+  "01_jingangbuhuai", "04_lingmingxinxing", "05_bangsaoqianjun", "06_dangtoubanghe",
+  "07_chuanxindingbang", "08_bangyingmantian", "13_fatianxiangdi", "18_huoyanjinjing",
+  "19_shihouzhenzhen", "25_hufengjuanguai", "26_wuyinzhen", "27_dingshenfa",
+  "28_tengyunfenglu", "30_yibangdingshanhe", "31_qianbangweishan", "32_fengleizhenyao",
+]) {
+  files[name] = `assets/icons/skills/${name}.png`;
+}
 
 for (const [who, dir] of [["esk", "elite-skel"], ["ebow", "elite-bow"]]) {
   for (const face of DIRS) {
@@ -40,6 +48,12 @@ function loadImage(src) {
 }
 
 async function main() {
+  try {
+    await Promise.all([
+      document.fonts.load('8px "Fusion Pixel 8"', "小圣守山仙缘12×"),
+      document.fonts.load('12px "Fusion Pixel 12"', "小圣守山仙缘12×"),
+    ]);
+  } catch { /* 字体没齐时仍用已声明的像素字体 */ }
   const audio = createAudio();
   const ui = createUI(audio);
   try {
