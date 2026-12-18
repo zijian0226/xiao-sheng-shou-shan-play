@@ -35,13 +35,15 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ended: false,
     pointer: { x: 200, y: 136 },
     pointerIn: false,
-    panX: 16,
-    panY: 28,
+    panX: 4,
+    panY: 4,
     selected: "bolt",
     cd: {},
     shake: 0,
     bg: null,
     queue: [],
+    speed: 1,
+    debug: false,
   };
 
   const bgs = {};
@@ -118,8 +120,9 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   function releaseBolt(e) {
-    const color = form() === 0 ? "#e7c07a" : form() === 1 ? "#ffe56a" : "#8ef6ff";
-    shoot(e, e.aimAng, { speed: 175, dmg: dealt(e), color, r: 2, life: 0.55, pierce: form() > 0 ? 1 : 0 });
+    const m = mods();
+    const color = m.form === 0 ? "#e7c07a" : "#ffe56a";
+    shoot(e, e.aimAng, { speed: 175, dmg: dealt(e), color, r: 2, life: 0.55, pierce: m.pierce || 0 });
   }
 
   function frameIndex(clip, ms) {
@@ -190,8 +193,6 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     const map = buildBg();
     for (const level of LEVELS) bgs[level.id] = map;
   }
-
-  function form() { return mods().form; }
 
   function deploy() {
     const m = mods();
@@ -286,7 +287,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   function dealt(e) {
     const m = mods();
-    return e.hero || e.clone ? e.dmg * m.atk : e.dmg;
+    if (e.hero || e.clone) return e.dmg * m.atk;
+    if (e.kind === "archer") return e.dmg * m.archerAtk;
+    if (e.kind === "monkey") return e.dmg * m.monkeyAtk;
+    return e.dmg;
   }
 
   function damage(e, amount, opt = {}) {
@@ -323,6 +327,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     save.xian += gain;
     G.runXian += gain;
     save.stats.kills += 1;
+    const heal = mods().regen;
+    if (heal && G.hero && G.hero.hp > 0) G.hero.hp = Math.min(G.hero.hpMax, G.hero.hp + heal);
     persist();
     audio.play("coin", 0.2);
     if (e.boss && !G.ended) {
@@ -441,8 +447,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       beginCast(h);
       return;
     }
-    if (rank("cloud") && G.cd.cloud <= 0) {
-      const picks = enemies().slice().sort((a, b) => dist(a, h) - dist(b, h)).slice(0, 3);
+    if (m.cloudHits >= 2 && G.cd.cloud <= 0) {
+      const picks = enemies().slice().sort((a, b) => dist(a, h) - dist(b, h)).slice(0, m.cloudHits);
       if (picks.length >= 2) {
         G.cd.cloud = 6.2;
         for (const e of picks) {
@@ -857,6 +863,53 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.fillRect(x + 1, y + 7, 5, 1);
   }
 
+  // 右上角倒计时占 y=4..20、x=428..474；妖王血条占 y=4..22、x=362..474。
+  // 倍速和调试贴在它们下方右对齐，避免挡住倒计时、妖王血条和左上角信息。
+  const SPEED_BTN = { x: VW - 28, y: 24, w: 22, h: 14 };
+  const DEBUG_BTN = { x: VW - 62, y: 24, w: 32, h: 14 };
+
+  function hitBox(p, box) {
+    return p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h;
+  }
+
+  function drawPixelButton(box, label, on) {
+    ctx.fillStyle = on ? "#3a2a10" : "#101014";
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+    ctx.strokeStyle = on ? "#ffe56a" : "#c8b48a";
+    ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
+    ctx.fillStyle = on ? "#ffe56a" : "#f3e6c2";
+    ctx.font = '8px "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 1);
+  }
+
+  function drawBattleTools() {
+    ctx.save();
+    drawPixelButton(SPEED_BTN, `${G.speed || 1}×`, (G.speed || 1) !== 1);
+    // 调试打开时只高亮按钮，不在画面上写说明。
+    // 以后的调试从 debugEntry() 接入。这个开关本身不改神通费用。
+    drawPixelButton(DEBUG_BTN, "调试", G.debug);
+    ctx.restore();
+  }
+
+  function handleBattleTool(p) {
+    if (G.mode !== "battle") return false;
+    if (hitBox(p, SPEED_BTN)) {
+      const order = [1, 2, 3];
+      const i = order.indexOf(G.speed || 1);
+      G.speed = order[(i + 1) % order.length];
+      audio.play("click", 0.25);
+      return true;
+    }
+    if (hitBox(p, DEBUG_BTN)) {
+      G.debug = !G.debug;
+      audio.play("click", 0.25);
+      return true;
+    }
+    return false;
+  }
+
   function drawHud() {
     const h = G.hero;
     if (!h) return;
@@ -922,6 +975,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       ctx.strokeStyle = "#fff";
       ctx.strokeRect(VW - 94.5, 8.5, 79, 6);
     }
+    if (G.mode === "battle") drawBattleTools();
   }
 
   function icon(id, x, y) {
@@ -973,6 +1027,20 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     } else if (id === "atk" || id === "aspd") {
       box(7, 2, 2, 12, "#ffd36a");
       box(4, 6, 8, 2, id === "aspd" ? "#fff" : "#ffd36a");
+    } else if (id === "pierce") {
+      box(2, 8, 8, 2, "#ffe56a");
+      box(10, 7, 3, 4, "#fff");
+    } else if (id === "shot") {
+      box(4, 3, 1, 10, "#d5e4f4");
+      box(8, 5, 5, 1, "#ffe56a");
+      box(8, 8, 5, 1, "#fff");
+    } else if (id === "brave") {
+      box(5, 4, 6, 5, "#e0b070");
+      box(6, 10, 4, 4, "#8a4e28");
+      box(2, 3, 2, 2, "#ff5a3c");
+    } else if (id === "regen") {
+      box(7, 3, 2, 10, "#7ddea0");
+      box(3, 7, 10, 2, "#7ddea0");
     } else {
       box(7, 3, 2, 10, "#c48848");
       box(4, 11, 8, 2, "#8a5528");
@@ -1117,6 +1185,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       ui.pause();
       return;
     }
+    if (handleBattleTool(p)) return;
     if (G.mode === "tree") {
       drag = { x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY, moved: false };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -1157,9 +1226,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   let last = 0;
   function frame(ts) {
-    const dt = Math.min(0.034, last ? (ts - last) / 1000 : 0.016);
+    const wall = Math.min(0.034, last ? (ts - last) / 1000 : 0.016);
     last = ts;
-    if (G.mode === "tree") G.time += dt;
+    if (G.mode === "tree") G.time += wall;
+    const dt = G.mode === "battle" ? wall * (G.speed || 1) : wall;
     update(dt);
     draw();
     requestAnimationFrame(frame);
@@ -1192,6 +1262,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     boot, startLevel, openTree, buy, G,
     toLevels() { G.mode = "levels"; ui.showLevels(); },
     resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
+    // 调试入口。enabled 为真时按钮高亮；具体调试项以后再接，不限于费用。
+    debugEntry() {
+      return { enabled: !!G.debug, speed: G.speed || 1 };
+    },
     pause() { if (G.mode === "battle") { G.mode = "paused"; ui.showPause(); } },
   };
 }

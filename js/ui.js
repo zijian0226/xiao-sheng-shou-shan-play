@@ -42,12 +42,13 @@ export function createUI(audio) {
   function showDetail(node) {
     const panel = $("detail");
     panel.classList.remove("hidden");
-    $("detail-name").textContent = node.name;
-    $("detail-desc").textContent = node.desc;
     const have = rank(node.id);
     const cost = nextCost(node);
     const buy = $("detail-buy");
-    if (!prereqMet(node) && have <= 0) {
+    const locked = !prereqMet(node) && have <= 0;
+    $("detail-name").textContent = locked ? "？" : node.name;
+    $("detail-desc").textContent = locked ? "点亮前置之后才会显形。" : node.desc;
+    if (locked) {
       $("detail-cost").textContent = "尚未点亮前置";
       buy.disabled = true;
       buy.textContent = "未开启";
