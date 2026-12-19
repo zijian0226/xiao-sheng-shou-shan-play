@@ -180,20 +180,42 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     g.drawImage(img, sx, sy, 16, 16, dx, dy, 16, 16);
   }
 
-  function buildBg() {
-    const c = document.createElement("canvas");
-    c.width = VW;
-    c.height = VH;
-    const g = c.getContext("2d");
-    g.imageSmoothingEnabled = false;
-    g.drawImage(images.battlefield, 0, 0);
-    return c;
+  function syncView() {
+    if (canvas.width !== VW || canvas.height !== VH) {
+      canvas.width = VW;
+      canvas.height = VH;
+    }
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  function viewCrop() {
+    const rect = canvas.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const vh = vv && vv.height ? vv.height : window.innerHeight;
+    const topCss = Math.max(0, (vv ? vv.offsetTop : 0) - rect.top);
+    const bottomCss = Math.max(0, rect.bottom - ((vv ? vv.offsetTop : 0) + vh));
+    const scale = rect.height / VH || 1;
+    return {
+      top: topCss / scale,
+      bottom: bottomCss / scale,
+      scale,
+    };
+  }
+
+  function playBand() {
+    const crop = viewCrop();
+    const top = Math.max(40, Math.ceil(crop.top + 36));
+    const bottom = Math.min(VH - 22, Math.floor(VH - crop.bottom - 16));
+    return { top, bottom: Math.max(top + 24, bottom) };
+  }
+
+  function drawMap() {
+    ctx.drawImage(images.battlefield, 0, 0);
   }
 
   function ensureBgs() {
     if (bgs[1]) return;
-    const map = buildBg();
-    for (const level of LEVELS) bgs[level.id] = map;
+    for (const level of LEVELS) bgs[level.id] = images.battlefield;
   }
 
   function deploy() {
@@ -203,9 +225,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     hero.hp = hero.hpMax = m.hp;
     G.hero = hero;
     G.entities.push(hero);
+    const band = playBand();
     const nArch = m.archers;
     for (let i = 0; i < nArch; i++) {
-      const y = 44 + ((VH - 62) * (i + 0.5)) / nArch;
+      const y = band.top + ((band.bottom - band.top) * (i + 0.5)) / nArch;
       const a = makeUnit("archer", 11, y, { team: "ally", slot: { x: 11, y }, hold: true, facing: "right" });
       G.entities.push(a);
     }
@@ -213,7 +236,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     for (let col = 0; col < cols; col++) {
       const count = 4;
       for (let i = 0; i < count; i++) {
-        const y = 28 + ((VH - 56) * (i + 0.5)) / count;
+        const y = band.top + 8 + ((band.bottom - band.top - 16) * (i + 0.5)) / count;
         const x = 30 + col * 16;
         G.entities.push(makeUnit("monkey", x, y, { team: "ally", slot: { x, y }, facing: "right" }));
       }
@@ -222,7 +245,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   function spawnEnemy(kind, x, y) {
     if (enemies().length >= 90) return;
-    const e = makeUnit(kind, x ?? VW + 8 + Math.random() * 16, y ?? (10 + Math.random() * (VH - 24)));
+    const band = playBand();
+    const e = makeUnit(kind, x ?? VW + 8 + Math.random() * 16, y ?? (band.top + Math.random() * (band.bottom - band.top)));
     e.facing = "left";
     if (kind === "boss") {
       const spec = G.level.boss;
@@ -415,7 +439,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     }
     if (rank("root") && G.cd.root <= 0 && near.length >= 3) {
       G.cd.root = 8.5;
-      const x = clamp(aim.x, 90, VW - 16);
+      const x = clamp(aim.x, HERO_X + 22, VW - 16);
       const y = clamp(aim.y, 16, VH - 16);
       mark(x, y, 34, "#7ef6ff", 0.34);
       G.queue.push({ t: 0.26, run() {
@@ -598,7 +622,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       e.state = "move";
       e.facing = "left";
     }
-    e.y = clamp(e.y, 8, VH - 8);
+    const band = playBand();
+    e.y = clamp(e.y, band.top, band.bottom);
     e.x = clamp(e.x, -8, VW + 20);
   }
 
@@ -897,18 +922,30 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.restore();
   }
 
+  function cycleSpeed() {
+    if (G.mode !== "battle") return;
+    const order = [1, 2, 3];
+    const i = order.indexOf(G.speed || 1);
+    G.speed = order[(i + 1) % order.length];
+    audio.play("click", 0.25);
+    ui.syncBattleHud?.();
+  }
+
+  function toggleDebug() {
+    if (G.mode !== "battle") return;
+    G.debug = !G.debug;
+    audio.play("click", 0.25);
+    ui.syncBattleHud?.();
+  }
+
   function handleBattleTool(p) {
     if (G.mode !== "battle") return false;
     if (hitBox(p, SPEED_BTN)) {
-      const order = [1, 2, 3];
-      const i = order.indexOf(G.speed || 1);
-      G.speed = order[(i + 1) % order.length];
-      audio.play("click", 0.25);
+      cycleSpeed();
       return true;
     }
     if (hitBox(p, DEBUG_BTN)) {
-      G.debug = !G.debug;
-      audio.play("click", 0.25);
+      toggleDebug();
       return true;
     }
     return false;
@@ -917,69 +954,62 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   function drawHud() {
     const h = G.hero;
     if (!h) return;
+    const oy = Math.round(viewCrop().top);
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = "#0c0c0c";
-    ctx.fillRect(3, 3, 11, 11);
-    ctx.strokeStyle = "#f4f4f4";
-    ctx.strokeRect(3.5, 3.5, 10, 10);
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(6, 5, 2, 7);
-    ctx.fillRect(9, 5, 2, 7);
-
     ctx.fillStyle = "#111";
-    ctx.fillRect(17, 3, 18, 18);
+    ctx.fillRect(40, 3 + oy, 18, 18);
     const portrait = heroAnims.idle.frames[0];
-    ctx.drawImage(portrait, 14, 4, 16, 16, 18, 4, 16, 16);
+    ctx.drawImage(portrait, 14, 4, 16, 16, 41, 4 + oy, 16, 16);
     ctx.strokeStyle = "#eee";
-    ctx.strokeRect(17.5, 3.5, 17, 17);
+    ctx.strokeRect(40.5, 3.5 + oy, 17, 17);
 
     const ratio = clamp(h.hp / h.hpMax, 0, 1);
     ctx.fillStyle = "#14080c";
-    ctx.fillRect(38, 5, 54, 8);
+    ctx.fillRect(61, 5 + oy, 54, 8);
     ctx.fillStyle = "#d42828";
-    ctx.fillRect(38, 5, Math.round(54 * ratio), 8);
+    ctx.fillRect(61, 5 + oy, Math.round(54 * ratio), 8);
     ctx.strokeStyle = "#f4f4f4";
-    ctx.strokeRect(38.5, 5.5, 53, 7);
+    ctx.strokeRect(61.5, 5.5 + oy, 53, 7);
     ctx.font = FONT8;
     ctx.fillStyle = "#fff";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(String(Math.max(0, Math.ceil(h.hp))), 96, 5);
+    ctx.fillText(String(Math.max(0, Math.ceil(h.hp))), 119, 5 + oy);
 
     const n = Math.floor(G.blight);
     ctx.fillStyle = n >= 6 ? "#e6e25a" : "#d5e07a";
-    ctx.fillText(`妖气 ${n}`, 18, 24);
+    ctx.fillText(`妖气 ${n}`, 41, 24 + oy);
     ctx.fillStyle = "#1a1408";
-    ctx.fillRect(18, 34, 62, 3);
+    ctx.fillRect(41, 34 + oy, 62, 3);
     ctx.fillStyle = "#f0c14a";
-    ctx.fillRect(18, 34, Math.round(62 * ((G.kills % 8) / 8)), 3);
+    ctx.fillRect(41, 34 + oy, Math.round(62 * ((G.kills % 8) / 8)), 3);
 
     if (!G.boss || G.boss.hp <= 0) {
       ctx.fillStyle = "#0c0c0c";
-      ctx.fillRect(VW - 52, 4, 46, 16);
+      ctx.fillRect(VW - 52, 4 + oy, 46, 16);
       ctx.strokeStyle = "#f2f2f2";
-      ctx.strokeRect(VW - 51.5, 4.5, 45, 15);
+      ctx.strokeRect(VW - 51.5, 4.5 + oy, 45, 15);
       ctx.fillStyle = "#fff";
       ctx.font = FONT8;
       ctx.textAlign = "right";
-      ctx.fillText(String(Math.max(0, Math.ceil(G.left))), VW - 20, 7);
-      drawHourglass(VW - 16, 7);
+      ctx.fillText(String(Math.max(0, Math.ceil(G.left))), VW - 20, 7 + oy);
+      drawHourglass(VW - 16, 7 + oy);
     } else {
       ctx.fillStyle = "#0c0c0c";
-      ctx.fillRect(VW - 118, 4, 112, 18);
+      ctx.fillRect(VW - 118, 4 + oy, 112, 18);
       ctx.strokeStyle = "#f2f2f2";
-      ctx.strokeRect(VW - 117.5, 4.5, 111, 17);
+      ctx.strokeRect(VW - 117.5, 4.5 + oy, 111, 17);
       const bimg = tintOf(images.boss48, G.boss.tint || "demon");
-      ctx.drawImage(bimg, 0, 0, 48, 48, VW - 114, 5, 16, 16);
+      ctx.drawImage(bimg, 0, 0, 48, 48, VW - 114, 5 + oy, 16, 16);
       const br = clamp(G.boss.hp / G.boss.hpMax, 0, 1);
       ctx.fillStyle = "#2a080c";
-      ctx.fillRect(VW - 94, 8, 80, 7);
+      ctx.fillRect(VW - 94, 8 + oy, 80, 7);
       ctx.fillStyle = "#e23b3b";
-      ctx.fillRect(VW - 94, 8, Math.round(80 * br), 7);
+      ctx.fillRect(VW - 94, 8 + oy, Math.round(80 * br), 7);
       ctx.strokeStyle = "#fff";
-      ctx.strokeRect(VW - 94.5, 8.5, 79, 6);
+      ctx.strokeRect(VW - 94.5, 8.5 + oy, 79, 6);
     }
-    if (G.mode === "battle") drawBattleTools();
+    // 暂停、倍速和调试改由屏幕角落的 DOM 按钮承接，热区按触屏尺寸放大。
   }
 
   function icon(id, x, y, g = ctx) {
@@ -1133,18 +1163,19 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.textBaseline = "top";
     const w = Math.max(72, label.length * 10);
     const x = Math.round((VW - w) / 2);
+    const labelY = Math.round(VH - 20 - viewCrop().bottom);
     ctx.fillStyle = "#0c0c0c";
-    ctx.fillRect(x, VH - 20, w, 16);
+    ctx.fillRect(x, labelY, w, 16);
     ctx.strokeStyle = "#e6c15a";
-    ctx.strokeRect(x + 0.5, VH - 19.5, w - 1, 15);
+    ctx.strokeRect(x + 0.5, labelY + 0.5, w - 1, 15);
     ctx.fillStyle = "#f0c14a";
-    ctx.fillText(label, VW / 2, VH - 17);
+    ctx.fillText(label, VW / 2, labelY + 3);
   }
 
   function drawBattle() {
     ctx.save();
     if (G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
-    if (G.bg) ctx.drawImage(G.bg, 0, 0);
+    if (images.battlefield) drawMap();
     else { ctx.fillStyle = "#121614"; ctx.fillRect(0, 0, VW, VH); }
     for (const mk of G.marks) {
       ctx.beginPath();
@@ -1201,13 +1232,12 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   function draw() {
-    ctx.imageSmoothingEnabled = false;
+    syncView();
     if (G.mode === "tree") drawTree();
     else {
       if (!bgs[1]) ensureBgs();
-      if (G.mode === "levels" || G.mode === "start") {
-        ctx.drawImage(bgs[1], 0, 0);
-      } else drawBattle();
+      if (G.mode === "levels" || G.mode === "start") drawMap();
+      else drawBattle();
     }
   }
 
@@ -1220,16 +1250,23 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   let drag = null;
+  function nodeHitPad() {
+    const rect = canvas.getBoundingClientRect();
+    const cssPad = 22;
+    return Math.max(0, cssPad * (VW / Math.max(1, rect.width)) - NODE_SIZE / 2);
+  }
+
   canvas.addEventListener("pointerdown", (e) => {
     const p = pt(e);
+    G.pointer = p;
+    G.pointerIn = true;
     if (G.mode === "battle" && p.x < 16 && p.y < 16) {
       ui.pause();
       return;
     }
     if (handleBattleTool(p)) return;
     if (G.mode === "tree") {
-      drag = { x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY, moved: false };
-      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      drag = { x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY, moved: false, pointerId: e.pointerId };
     }
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -1239,23 +1276,46 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     const rect = canvas.getBoundingClientRect();
     const dx = ((e.clientX - drag.x) / rect.width) * VW;
     const dy = ((e.clientY - drag.y) / rect.height) * VH;
-    if (Math.hypot(dx, dy) > 3) drag.moved = true;
+    if (Math.hypot(dx, dy) > 8) {
+      drag.moved = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
     G.panX = drag.panX + dx;
     G.panY = drag.panY + dy;
     ui.followDetail();
   });
+  function endDrag(e) {
+    if (drag && drag.pointerId != null) {
+      try { canvas.releasePointerCapture(drag.pointerId); } catch { /* ignore */ }
+    }
+    if (e && drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
+  }
+  canvas.addEventListener("pointercancel", (e) => {
+    endDrag(e);
+    drag = null;
+  });
   canvas.addEventListener("pointerup", (e) => {
+    endDrag(e);
     if (drag && !drag.moved && G.mode === "tree") {
       const p = pt(e);
       const wx = p.x - G.panX;
       const wy = p.y - G.panY;
+      const pad = nodeHitPad();
+      let best = null;
+      let bestD = Infinity;
       for (const node of NODES) {
-        if (wx >= node.x && wx < node.x + NODE_SIZE && wy >= node.y && wy < node.y + NODE_SIZE) {
-          G.selected = node.id;
-          ui.showDetail(node);
-          audio.play("click", 0.3);
-          break;
+        if (wx >= node.x - pad && wx < node.x + NODE_SIZE + pad && wy >= node.y - pad && wy < node.y + NODE_SIZE + pad) {
+          const d = Math.hypot(wx - (node.x + NODE_SIZE / 2), wy - (node.y + NODE_SIZE / 2));
+          if (d < bestD) {
+            best = node;
+            bestD = d;
+          }
         }
+      }
+      if (best) {
+        G.selected = best.id;
+        ui.showDetail(best);
+        audio.play("click", 0.3);
       }
     }
     drag = null;
@@ -1304,7 +1364,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   return {
-    boot, startLevel, openTree, buy, G,
+    boot, startLevel, openTree, buy, cycleSpeed, toggleDebug, G,
     paintNodeIcon(canvasEl, node) {
       const g = canvasEl.getContext("2d");
       g.imageSmoothingEnabled = false;

@@ -6,9 +6,21 @@ export function createUI(audio) {
   let startMenuReady = false;
 
   function hideAll() {
-    for (const id of ["screen-start", "screen-levels", "tree-ui", "screen-pause", "screen-result", "loading"]) {
+    for (const id of ["screen-start", "screen-levels", "tree-ui", "screen-pause", "screen-result", "loading", "battle-hud"]) {
       $(id).classList.add("hidden");
     }
+  }
+
+  function syncBattleHud() {
+    if (!game) return;
+    const speed = game.G.speed || 1;
+    const speedBtn = $("btn-speed");
+    const debugBtn = $("btn-debug");
+    if (speedBtn) {
+      speedBtn.textContent = `${speed}×`;
+      speedBtn.classList.toggle("on", speed !== 1);
+    }
+    if (debugBtn) debugBtn.classList.toggle("on", !!game.G.debug);
   }
 
   function renderLevels() {
@@ -54,22 +66,26 @@ export function createUI(audio) {
     const panel = $("detail");
     if (!node || !game || panel.classList.contains("hidden")) return;
     const layer = document.getElementById("ui-layer") || document.getElementById("stage");
-    const sw = layer.clientWidth;
-    const sh = layer.clientHeight;
-    const nx = ((node.x + game.G.panX) / 480) * sw;
-    const ny = ((node.y + game.G.panY) / 270) * sh;
-    const nw = (NODE_SIZE / 480) * sw;
-    const nh = (NODE_SIZE / 270) * sh;
+    const canvas = document.getElementById("view");
+    const lr = layer.getBoundingClientRect();
+    const cr = canvas.getBoundingClientRect();
+    const sw = lr.width;
+    const sh = lr.height;
+    const nx = (cr.left - lr.left) + ((node.x + game.G.panX) / 480) * cr.width;
+    const ny = (cr.top - lr.top) + ((node.y + game.G.panY) / 270) * cr.height;
+    const nw = (NODE_SIZE / 480) * cr.width;
+    const nh = (NODE_SIZE / 270) * cr.height;
     const pw = panel.offsetWidth;
     const ph = panel.offsetHeight;
-    const gap = Math.max(6, (6 / 480) * sw);
+    const gap = 8;
     const obstacles = ["tree-dock", "btn-reset", "tree-back"].map((id) => {
       const el = $(id);
+      const r = el.getBoundingClientRect();
       return {
-        left: el.offsetLeft,
-        top: el.offsetTop,
-        right: el.offsetLeft + el.offsetWidth,
-        bottom: el.offsetTop + el.offsetHeight,
+        left: r.left - lr.left,
+        top: r.top - lr.top,
+        right: r.right - lr.left,
+        bottom: r.bottom - lr.top,
       };
     });
     const dockBox = obstacles[0];
@@ -256,8 +272,33 @@ export function createUI(audio) {
     if (window.fitStage) window.fitStage();
   }
 
+  function bindTapCompat() {
+    let down = null;
+    let suppressNativeClick = false;
+    document.addEventListener("pointerdown", (e) => {
+      down = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    }, true);
+    document.addEventListener("pointerup", (e) => {
+      if (e.pointerType === "mouse") return;
+      if (!down || down.id !== e.pointerId) return;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return;
+      const btn = e.target.closest && e.target.closest("button");
+      if (!btn || btn.disabled) return;
+      suppressNativeClick = true;
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      setTimeout(() => { suppressNativeClick = false; }, 450);
+    }, true);
+    document.addEventListener("click", (e) => {
+      if (!suppressNativeClick || !e.isTrusted) return;
+      if (!e.target.closest || !e.target.closest("button")) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }, true);
+  }
+
   function bind(api) {
     game = api;
+    bindTapCompat();
     const video = $("start-video");
     if (video) {
       video.muted = true;
@@ -307,6 +348,20 @@ export function createUI(audio) {
     $("fail-again").addEventListener("click", () => api.startLevel(api.G.level.id));
     $("btn-resume").addEventListener("click", () => api.resume());
     $("btn-retreat").addEventListener("click", () => api.toLevels());
+    $("btn-pause").addEventListener("click", () => {
+      audio.unlock();
+      if (api.G.mode === "battle") api.pause();
+    });
+    $("btn-speed").addEventListener("click", () => {
+      audio.unlock();
+      api.cycleSpeed();
+      syncBattleHud();
+    });
+    $("btn-debug").addEventListener("click", () => {
+      audio.unlock();
+      api.toggleDebug();
+      syncBattleHud();
+    });
   }
 
   return {
@@ -368,10 +423,14 @@ export function createUI(audio) {
       hideAll();
       document.body.dataset.screen = "battle";
       syncFullscreenBtn();
+      $("battle-hud").classList.remove("hidden");
+      syncBattleHud();
     },
+    syncBattleHud,
     showPause() {
       document.body.dataset.screen = "pause";
       syncFullscreenBtn();
+      $("battle-hud").classList.add("hidden");
       $("screen-pause").classList.remove("hidden");
     },
     showResult(r) {

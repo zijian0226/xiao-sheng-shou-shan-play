@@ -5,9 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#05060a" />
   <title>小圣守山</title>
   <link rel="icon" href="assets/ui/heart.png" />
+  <link rel="apple-touch-icon" href="assets/ui/icon-180.png" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="css/game.css" />
   <script>
     function viewSize() {
@@ -18,21 +21,23 @@
     }
     function fitStage() {
       var size = viewSize();
-      var fit = Math.min(size.w / 480, size.h / 270);
-      var floor = Math.max(1, Math.floor(fit + 1e-6));
-      var nearest = Math.max(1, Math.round(fit));
-      var scale = fit;
-      // 桌面仍优先整数倍，像素边缘更齐。手机横屏若再向下取整会变成 1 倍，画面缩在中间。
-      if (Math.abs(fit - nearest) < 0.02) scale = nearest;
-      else if (floor >= 2 && floor / fit >= 0.92) scale = floor;
-      var startPx = Math.max(2, Math.min(3, Math.round(Math.max(fit, 1.6))));
-      document.documentElement.style.setProperty("--px", String(scale));
+      var portrait = size.h > size.w;
+      if (document.body) document.body.classList.toggle("is-portrait", portrait);
+      var cover = Math.max(size.w / 480, size.h / 270);
+      var startPx = Math.max(2, Math.min(3, Math.round(Math.max(cover, 1.6))));
+      document.documentElement.style.setProperty("--cover", String(cover));
       document.documentElement.style.setProperty("--start-px", String(startPx));
       document.documentElement.style.setProperty("--vw", size.w + "px");
       document.documentElement.style.setProperty("--vh", size.h + "px");
+      var canvas = document.getElementById("view");
+      if (canvas && (canvas.width !== 480 || canvas.height !== 270)) {
+        canvas.width = 480;
+        canvas.height = 270;
+      }
     }
     window.fitStage = fitStage;
     fitStage();
+    document.addEventListener("DOMContentLoaded", fitStage);
     window.addEventListener("resize", fitStage);
     window.addEventListener("orientationchange", fitStage);
     if (window.visualViewport) {
@@ -46,73 +51,82 @@
 <body data-screen="start">
   <div id="stage">
     <canvas id="view" width="480" height="270"></canvas>
-    <div id="ui-layer">
-      <div id="loading" class="hidden">正在把小圣喊上山……</div>
+  </div>
 
-      <section id="screen-levels" class="overlay hidden">
-        <button type="button" class="back" id="levels-back">返回</button>
-        <header class="menu-head">
-          <p class="eyebrow">俯视守线</p>
-          <h1>小圣守山</h1>
-          <p class="lead">小猴子守着花果山。攒仙缘，把孙悟空的本事一盏一盏点亮。</p>
-        </header>
-        <div id="level-list" class="cards"></div>
-        <div class="menu-actions">
-          <button type="button" class="btn" id="btn-tree">神通修行</button>
-        </div>
-      </section>
+  <div id="ui-layer">
+    <div id="loading" class="hidden">正在把小圣喊上山……</div>
 
-      <div id="tree-ui" class="overlay pass hidden">
-        <button type="button" class="back" id="tree-back">返回</button>
-        <p id="tree-hint">拖拽平移 · 点节点查看</p>
-        <aside id="detail" class="hidden">
-          <div class="detail-head">
-            <canvas id="detail-icon" width="24" height="24"></canvas>
-            <h2 id="detail-name">神通</h2>
-          </div>
-          <p id="detail-desc"></p>
-          <p id="detail-cost"></p>
-          <button type="button" class="btn" id="detail-buy">点亮</button>
-        </aside>
-        <aside id="tree-dock">
-          <strong id="dock-name">幽林山道</strong>
-          <span id="dock-note"></span>
-          <button type="button" class="btn" id="dock-go">进入战场</button>
-        </aside>
-        <button type="button" class="texty" id="btn-reset">清除修行</button>
+    <section id="screen-levels" class="overlay hidden">
+      <button type="button" class="back" id="levels-back">返回</button>
+      <header class="menu-head">
+        <p class="eyebrow">俯视守线</p>
+        <h1>小圣守山</h1>
+        <p class="lead">小猴子守着花果山。攒仙缘，把孙悟空的本事一盏一盏点亮。</p>
+      </header>
+      <div id="level-list" class="cards"></div>
+      <div class="menu-actions">
+        <button type="button" class="btn" id="btn-tree">神通修行</button>
       </div>
+    </section>
 
-      <section id="screen-pause" class="overlay hidden">
-        <div class="dialog">
-          <h2>暂停</h2>
-          <p>小圣还站在原处。</p>
-          <div class="menu-actions">
-            <button type="button" class="btn" id="btn-resume">继续</button>
-            <button type="button" class="btn" id="btn-retreat">返回选关</button>
-          </div>
+    <div id="tree-ui" class="overlay pass hidden">
+      <button type="button" class="back" id="tree-back">返回</button>
+      <p id="tree-hint">拖拽平移 · 点节点查看</p>
+      <aside id="detail" class="hidden">
+        <div class="detail-head">
+          <canvas id="detail-icon" width="24" height="24"></canvas>
+          <h2 id="detail-name">神通</h2>
         </div>
-      </section>
-
-      <section id="screen-result" class="overlay hidden">
-        <div class="dialog" id="result-win">
-          <p class="eyebrow" id="result-kicker">结算</p>
-          <h2 id="result-title">守住了</h2>
-          <p id="result-reason"></p>
-          <ul id="result-stats"></ul>
-          <p class="keep">仙缘和已点神通会留下。</p>
-          <div class="menu-actions" id="result-actions"></div>
-        </div>
-        <div id="result-fail" class="fail-band hidden">
-          <p class="fail-end" id="fail-end">此战已终</p>
-          <p class="fail-line" id="fail-line">山门仍未守住</p>
-          <p class="fail-xian" id="fail-xian">获得仙缘：0</p>
-          <div class="fail-actions">
-            <button type="button" class="btn" id="fail-back">返回选关</button>
-            <button type="button" class="btn" id="fail-again">再战一场</button>
-          </div>
-        </div>
-      </section>
+        <p id="detail-desc"></p>
+        <p id="detail-cost"></p>
+        <button type="button" class="btn" id="detail-buy">点亮</button>
+      </aside>
+      <aside id="tree-dock">
+        <strong id="dock-name">幽林山道</strong>
+        <span id="dock-note"></span>
+        <button type="button" class="btn" id="dock-go">进入战场</button>
+      </aside>
+      <button type="button" class="texty" id="btn-reset">清除修行</button>
     </div>
+
+    <div id="battle-hud" class="hidden">
+      <button type="button" class="hud-btn" id="btn-pause" aria-label="暂停">暂停</button>
+      <div class="hud-tools">
+        <button type="button" class="hud-btn" id="btn-debug">调试</button>
+        <button type="button" class="hud-btn" id="btn-speed">1×</button>
+      </div>
+    </div>
+
+    <section id="screen-pause" class="overlay hidden">
+      <div class="dialog">
+        <h2>暂停</h2>
+        <p>小圣还站在原处。</p>
+        <div class="menu-actions">
+          <button type="button" class="btn" id="btn-resume">继续</button>
+          <button type="button" class="btn" id="btn-retreat">返回选关</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-result" class="overlay hidden">
+      <div class="dialog" id="result-win">
+        <p class="eyebrow" id="result-kicker">结算</p>
+        <h2 id="result-title">守住了</h2>
+        <p id="result-reason"></p>
+        <ul id="result-stats"></ul>
+        <p class="keep">仙缘和已点神通会留下。</p>
+        <div class="menu-actions" id="result-actions"></div>
+      </div>
+      <div id="result-fail" class="fail-band hidden">
+        <p class="fail-end" id="fail-end">此战已终</p>
+        <p class="fail-line" id="fail-line">山门仍未守住</p>
+        <p class="fail-xian" id="fail-xian">获得仙缘：0</p>
+        <div class="fail-actions">
+          <button type="button" class="btn" id="fail-back">返回选关</button>
+          <button type="button" class="btn" id="fail-again">再战一场</button>
+        </div>
+      </div>
+    </section>
   </div>
 
   <section id="screen-start" class="overlay">
@@ -131,6 +145,10 @@
   </section>
 
   <button type="button" id="btn-fullscreen" class="fs-btn hidden" aria-label="全屏">全屏</button>
+
+  <div id="rotate-hint" class="rotate-hint">
+    <p>请横屏游玩</p>
+  </div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>
