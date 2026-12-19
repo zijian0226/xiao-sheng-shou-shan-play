@@ -38,6 +38,9 @@
   --dim: #b7a888;
   --bg: #07080c;
   --px: 2;
+  --start-px: 2;
+  --vw: 100vw;
+  --vh: 100dvh;
   --px12: "Fusion Pixel 12";
   --px8: "Fusion Pixel 8";
 }
@@ -45,7 +48,9 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
+  width: 100%;
   height: 100%;
+  height: 100dvh;
   background: #05060a;
   color: var(--ink);
   font-family: var(--px8), var(--px12), monospace;
@@ -55,21 +60,27 @@ html, body {
   -moz-osx-font-smoothing: unset;
   font-smooth: never;
   text-rendering: optimizeSpeed;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html, body {
+  position: fixed;
+  inset: 0;
 }
 body {
   display: grid;
   place-items: center;
-  overflow: hidden;
+  width: var(--vw);
+  height: var(--vh);
+  touch-action: none;
 }
 
 #stage {
   position: relative;
-  width: 480px;
-  height: 270px;
+  width: calc(480px * var(--px));
+  height: calc(270px * var(--px));
   background: #07080c;
   overflow: hidden;
-  transform: scale(var(--px));
-  transform-origin: center center;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   touch-action: none;
@@ -80,11 +91,21 @@ body {
 #view {
   position: absolute;
   inset: 0;
-  width: 480px;
-  height: 270px;
+  width: 100%;
+  height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: crosshair;
+}
+
+#ui-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 480px;
+  height: 270px;
+  transform: scale(var(--px));
+  transform-origin: 0 0;
 }
 
 button {
@@ -113,6 +134,11 @@ button {
 .hidden { display: none !important; }
 
 #screen-start {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  width: var(--vw);
+  height: var(--vh);
   background: #07080c;
   overflow: hidden;
 }
@@ -130,7 +156,7 @@ button {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 78px;
+  height: max(96px, 28%);
   pointer-events: none;
   background: linear-gradient(to bottom, rgba(8, 6, 4, 0), rgba(8, 6, 4, 0.42));
 }
@@ -138,9 +164,10 @@ button {
 .start-menu {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
   z-index: 1;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(var(--start-px));
+  transform-origin: 50% 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -168,11 +195,13 @@ button {
   line-height: 8px;
   text-shadow: 1px 0 #140c06, -1px 0 #140c06, 0 1px #140c06, 0 -1px #140c06;
 }
-.start-menu { gap: 5px; }
+.start-menu { gap: 8px; }
 .start-link {
   border: 0;
   background: transparent;
-  padding: 1px 0;
+  padding: 6px 10px;
+  min-width: 88px;
+  min-height: 24px;
   color: #fff4c8;
   font-family: var(--px12), var(--px8), monospace;
   font-size: 12px;
@@ -199,6 +228,22 @@ button {
   background: #ffe56a;
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
+.fs-btn {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  z-index: 8;
+  border: 1px solid #c8b48a;
+  background: rgba(12, 10, 8, 0.72);
+  color: #f3e6c2;
+  font-family: var(--px8), var(--px12), monospace;
+  font-size: 8px;
+  line-height: 8px;
+  padding: 6px 8px;
+  min-width: 44px;
+  min-height: 32px;
+}
+body:not([data-screen="start"]) .fs-btn { display: none; }
 .start-link:hover,
 .start-link:focus-visible {
   color: #ffe56a;

@@ -28,7 +28,7 @@
 | `assets/props/pine_tree.png` 等 | 早期边缘装饰，当前战场不再叠加 | 同上 | CC0 |
 | `assets/props/prop_peach_tree.png` `prop_bamboo_cluster.png` | 早期边缘点缀，当前战场不再叠加 | [Guofeng Tea House](https://ann96619.itch.io/guofeng-tea-house-courtyard-free-32x32-pixel-art-starter-pack) | 可免费用于游戏，不要把原图单独再发行。见 `assets/licenses/guofeng-license.txt` |
 | `assets/ui/` | 选关和神通页的像素框感；战斗 HUD 主要是画布上的色块 | [Pixemith Free Pixel UI Pack](https://arslaneren-dev.itch.io/free-pixel-ui-pack) | CC0 |
-| `assets/ui/start-bg.mp4` `start-bg.jpg` | 开始界面背景。视频 1344×768、约 5.17 秒，无声循环；JPG 是首帧占位 | 用户选定稿 | 项目内使用 |
+| `assets/ui/start-bg.mp4` `start-bg.jpg` | 开始界面背景。视频 1344×768、24fps、246 帧，正放加倒放约 10.21 秒无缝循环，无音轨；JPG 是首帧占位 | 用户选定稿 | 项目内使用 |
 | `assets/vfx/sword-slash.png` `fire-0*.png` | 已下载备用。战斗里的棒气、箭尾、虚线圈是按 480 网格画的亮色像素，避免把 64px 特效硬缩出混颗粒 | [像素挥砍](https://opengameart.org/content/pixel-art-sword-slash-effect)、[Weapon Slash](https://opengameart.org/content/weapon-slash-effect) | CC0 |
 | `assets/audio/` | 命中、射击、界面 | [Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds)、[RPG Audio](https://kenney.nl/assets/rpg-audio) | CC0 |
 | `assets/fonts/fusion-pixel-8-zh_hans.woff2` `fusion-pixel-8-latin.woff2` | 8px 界面和战斗 HUD。简体中文与拉丁数字分开子集 | [融合像素字体 Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font) 2026.11.10，比例体 | SIL Open Font License 1.1。可随游戏分发，不要把字体单独拿去卖。全文见 `assets/fonts/OFL.txt` |

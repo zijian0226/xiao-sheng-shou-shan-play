@@ -53,9 +53,9 @@ export function createUI(audio) {
     const node = detailNode;
     const panel = $("detail");
     if (!node || !game || panel.classList.contains("hidden")) return;
-    const stage = document.getElementById("stage");
-    const sw = stage.clientWidth;
-    const sh = stage.clientHeight;
+    const layer = document.getElementById("ui-layer") || document.getElementById("stage");
+    const sw = layer.clientWidth;
+    const sh = layer.clientHeight;
     const nx = ((node.x + game.G.panX) / 480) * sw;
     const ny = ((node.y + game.G.panY) / 270) * sh;
     const nw = (NODE_SIZE / 480) * sw;
@@ -205,14 +205,82 @@ export function createUI(audio) {
     return b;
   }
 
+  function fullscreenEl() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function canFullscreen() {
+    const root = document.documentElement;
+    return !!(root.requestFullscreen || root.webkitRequestFullscreen);
+  }
+
+  function syncFullscreenBtn() {
+    const btn = $("btn-fullscreen");
+    if (!btn) return;
+    if (!canFullscreen()) {
+      btn.classList.add("hidden");
+      return;
+    }
+    const onStart = document.body.dataset.screen === "start";
+    btn.classList.toggle("hidden", !onStart);
+    btn.textContent = fullscreenEl() ? "退出" : "全屏";
+  }
+
+  async function enterFullscreen() {
+    if (!canFullscreen() || fullscreenEl()) return;
+    const root = document.documentElement;
+    try {
+      if (root.requestFullscreen) await root.requestFullscreen();
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    } catch {
+      /* 部分浏览器会拒绝非手势全屏，页面仍按可视区域铺满。 */
+    }
+    syncFullscreenBtn();
+    if (window.fitStage) window.fitStage();
+  }
+
+  async function toggleFullscreen() {
+    if (!canFullscreen()) return;
+    try {
+      if (fullscreenEl()) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else {
+        await enterFullscreen();
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    syncFullscreenBtn();
+    if (window.fitStage) window.fitStage();
+  }
+
   function bind(api) {
     game = api;
+    const video = $("start-video");
+    if (video) {
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+    }
+    syncFullscreenBtn();
+    document.addEventListener("fullscreenchange", syncFullscreenBtn);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenBtn);
+    $("btn-fullscreen").addEventListener("click", () => {
+      audio.unlock();
+      toggleFullscreen();
+    });
     $("btn-start-game").addEventListener("click", () => {
       audio.unlock();
+      if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) enterFullscreen();
       api.toLevels();
     });
     $("btn-start-tree").addEventListener("click", () => {
       audio.unlock();
+      if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) enterFullscreen();
       api.openTree("start");
     });
     $("levels-back").addEventListener("click", () => api.toStart());
@@ -257,6 +325,8 @@ export function createUI(audio) {
     },
     showStart() {
       hideAll();
+      document.body.dataset.screen = "start";
+      syncFullscreenBtn();
       $("screen-start").classList.remove("hidden");
       $("loading").classList.add("hidden");
       if (startMenuReady) {
@@ -268,11 +338,17 @@ export function createUI(audio) {
       }
       const video = $("start-video");
       video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
       const play = video.play();
       if (play && play.catch) play.catch(() => {});
     },
     showLevels() {
       hideAll();
+      document.body.dataset.screen = "levels";
+      syncFullscreenBtn();
       const video = $("start-video");
       if (video) video.pause();
       renderLevels();
@@ -281,6 +357,8 @@ export function createUI(audio) {
     },
     showTree() {
       hideAll();
+      document.body.dataset.screen = "tree";
+      syncFullscreenBtn();
       const video = $("start-video");
       if (video) video.pause();
       refreshDock();
@@ -288,8 +366,12 @@ export function createUI(audio) {
     },
     showBattle() {
       hideAll();
+      document.body.dataset.screen = "battle";
+      syncFullscreenBtn();
     },
     showPause() {
+      document.body.dataset.screen = "pause";
+      syncFullscreenBtn();
       $("screen-pause").classList.remove("hidden");
     },
     showResult(r) {
@@ -334,6 +416,8 @@ export function createUI(audio) {
           fillKeep(el, text, width, font);
         }
       }
+      document.body.dataset.screen = "result";
+      syncFullscreenBtn();
       screen.classList.remove("hidden");
     },
     pause() {
