@@ -15,8 +15,22 @@
   <script>
     function viewSize() {
       var vv = window.visualViewport;
-      var w = vv && vv.width ? vv.width : window.innerWidth;
-      var h = vv && vv.height ? vv.height : window.innerHeight;
+      var w = Math.max(
+        window.innerWidth || 0,
+        document.documentElement.clientWidth || 0,
+        vv && vv.width ? vv.width : 0
+      );
+      var h = Math.max(
+        window.innerHeight || 0,
+        document.documentElement.clientHeight || 0,
+        vv && vv.height ? vv.height : 0
+      );
+      var start = document.getElementById("screen-start");
+      if (start) {
+        var rect = start.getBoundingClientRect();
+        if (rect.width > 1) w = Math.max(w, rect.width);
+        if (rect.height > 1) h = Math.max(h, rect.height);
+      }
       return { w: w, h: h };
     }
     function fitStage() {
@@ -35,17 +49,24 @@
         canvas.height = 270;
       }
     }
+    function fitStageSoon() {
+      fitStage();
+      setTimeout(fitStage, 100);
+      setTimeout(fitStage, 300);
+      setTimeout(fitStage, 600);
+    }
     window.fitStage = fitStage;
     fitStage();
-    document.addEventListener("DOMContentLoaded", fitStage);
-    window.addEventListener("resize", fitStage);
-    window.addEventListener("orientationchange", fitStage);
+    document.addEventListener("DOMContentLoaded", fitStageSoon);
+    window.addEventListener("resize", fitStageSoon);
+    window.addEventListener("orientationchange", fitStageSoon);
+    window.addEventListener("pageshow", fitStageSoon);
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", fitStage);
       window.visualViewport.addEventListener("scroll", fitStage);
     }
-    document.addEventListener("fullscreenchange", fitStage);
-    document.addEventListener("webkitfullscreenchange", fitStage);
+    document.addEventListener("fullscreenchange", fitStageSoon);
+    document.addEventListener("webkitfullscreenchange", fitStageSoon);
   </script>
 </head>
 <body data-screen="start">
