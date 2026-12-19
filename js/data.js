@@ -84,12 +84,12 @@ export const NODES = [
   { id: "root", x: TX(4), y: TY(2), name: "定身法", desc: "神通。小怪定在原地，精英变慢。自动选人堆，落点前有青色虚线圈。", cost: 18, requires: ["mist"], icon: "root", art: "27_dingshenfa" },
   { id: "cloud", x: TX(3), y: TY(2), name: "腾云封路", desc: "神通。通道上铺一条云带，地面和飞行的敌人都变慢。", cost: 18, requires: ["root"], icon: "cloud", art: "28_tengyunfenglu" },
 
-  { id: "fenglei", x: TX(1), y: TY(1), name: "风雷合璧", desc: "召唤顶层。雷公与电母同场，形成一片雷暴。", cost: 30, requires: ["leigong", "dianmu"], icon: "burn" },
+  { id: "fenglei", x: TX(1), y: TY(1), name: "风雷合璧", desc: "召唤顶层。雷公与电母同场，形成一片雷暴。", cost: 30, requires: ["leigong", "dianmu"], icon: "burn", art: "feng_lei_he_bi" },
   { id: "fengleiyao", x: TX(4), y: TY(1), name: "风雷镇妖", desc: "跨系。需要风雷合璧和定身法。雷暴罩住定身的地方，麻痹敌人并削掉护甲。", cost: 36, requires: ["fenglei", "root"], icon: "burn", art: "32_fengleizhenyao" },
 
-  { id: "leigong", x: TX(0), y: TY(2), name: "雷公", desc: "列阵。在一片区域落雷，连锁闪电，专打精英和高魔抗。不能移动。", cost: 24, icon: "burn" },
-  { id: "dianmu", x: TX(1), y: TY(2), name: "电母", desc: "列阵。镜光致盲，降低怪物命中。与雷公同场时雷势更盛。不能移动。", cost: 22, requires: ["leigong"], icon: "eye" },
-  { id: "tudi", x: TX(1), y: TY(3), name: "土地山神", desc: "列阵。强化阵眼和附近召唤物的攻防，并提前察觉下一波。不能移动。", cost: 20, requires: ["dianmu"], icon: "hp" },
+  { id: "leigong", x: TX(0), y: TY(2), name: "雷公", desc: "列阵。在一片区域落雷，连锁闪电，专打精英和高魔抗。不能移动。", cost: 24, icon: "burn", art: "lei_gong" },
+  { id: "dianmu", x: TX(1), y: TY(2), name: "电母", desc: "列阵。镜光致盲，降低怪物命中。与雷公同场时雷势更盛。不能移动。", cost: 22, requires: ["leigong"], icon: "eye", art: "dian_mu" },
+  { id: "tudi", x: TX(1), y: TY(3), name: "土地山神", desc: "列阵。强化阵眼和附近召唤物的攻防，并提前察觉下一波。不能移动。", cost: 20, requires: ["dianmu"], icon: "hp", art: "tu_di_shan_shen" },
 
   { id: "dingshan", x: TX(6), y: TY(4), name: "一棒定山河", desc: "跨系。需要腾云封路和当头棒喝。金箍棒插地，金光把敌人逼上一条主路。", cost: 32, requires: ["smash", "cloud"], icon: "sweep", art: "30_yibangdingshanhe" },
 
@@ -99,20 +99,20 @@ export const NODES = [
   { id: "rain", x: TX(9), y: TY(6), name: "棒影漫天", desc: "棍法。通道上降下密集棒影，敌人挤在一起时最疼。", cost: 24, requires: ["pin"], icon: "gold", art: "08_bangyingmantian" },
 
   { id: "qianbang", x: TX(9), y: TY(7), name: "千棒围山", desc: "跨系。需要大圣点兵和棒影漫天。毫毛分身一起打出小棒影，扫过整条战线。", cost: 36, requires: ["rain", "dianbing"], icon: "aspd", art: "31_qianbangweishan" },
-  { id: "dianbing", x: TX(10), y: TY(7), name: "大圣点兵", desc: "召唤顶层。需要持棒分身。毫毛分身有机会长成持棒精英。", cost: 26, requires: ["staffclone"], icon: "gold" },
+  { id: "dianbing", x: TX(10), y: TY(7), name: "大圣点兵", desc: "召唤顶层。需要持棒分身。毫毛分身有机会长成持棒精英。", cost: 26, requires: ["staffclone"], icon: "gold", art: "da_sheng_dian_bing" },
 
-  { id: "farclone", x: TX(7), y: TY(9), name: "远程毫毛分身", desc: "列阵。远程毫毛分身贴最左边缘竖列，箭雨覆盖。开战自动上场，不能移动。", cost: 12, icon: "archers" },
-  { id: "melee", x: TX(8), y: TY(9), name: "近战毫毛分身", desc: "列阵。近战毫毛分身顶在远程毫毛分身右侧。开战自动上场，不能移动。", cost: 12, requires: ["farclone"], icon: "monkeys" },
-  { id: "pluck", x: TX(9), y: TY(9), name: "拔毫毛", desc: "列阵。吹出小猴分身，加入最左边的列阵，站定后近战。死亡后消散。", cost: 14, requires: ["melee"], icon: "line" },
-  { id: "staffclone", x: TX(10), y: TY(9), name: "持棒分身", desc: "列阵。手持迷你金箍棒的近战分身，血量和伤害更高，仍站在最左边不动。", cost: 20, requires: ["pluck"], icon: "gold" },
-  { id: "hundred", x: TX(11), y: TY(9), name: "百猴巡山", desc: "列阵。一次召出多只毫毛分身，分到最左边各条线上站定清场。死亡后化金光消散。", cost: 22, requires: ["staffclone"], icon: "monkeys" },
+  { id: "farclone", x: TX(7), y: TY(9), name: "远程毫毛分身", desc: "列阵。远程毫毛分身贴最左边缘竖列，箭雨覆盖。开战自动上场，不能移动。", cost: 12, icon: "archers", art: "yuan_cheng_hao_mao_fen_shen" },
+  { id: "melee", x: TX(8), y: TY(9), name: "近战毫毛分身", desc: "列阵。近战毫毛分身顶在远程毫毛分身右侧。开战自动上场，不能移动。", cost: 12, requires: ["farclone"], icon: "monkeys", art: "jin_zhan_hao_mao_fen_shen" },
+  { id: "pluck", x: TX(9), y: TY(9), name: "拔毫毛", desc: "列阵。吹出小猴分身，加入最左边的列阵，站定后近战。死亡后消散。", cost: 14, requires: ["melee"], icon: "line", art: "ba_hao_mao" },
+  { id: "staffclone", x: TX(10), y: TY(9), name: "持棒分身", desc: "列阵。手持迷你金箍棒的近战分身，血量和伤害更高，仍站在最左边不动。", cost: 20, requires: ["pluck"], icon: "gold", art: "chi_bang_fen_shen" },
+  { id: "hundred", x: TX(11), y: TY(9), name: "百猴巡山", desc: "列阵。一次召出多只毫毛分身，分到最左边各条线上站定清场。死亡后化金光消散。", cost: 22, requires: ["staffclone"], icon: "monkeys", art: "bai_hou_xun_shan" },
 
-  { id: "tang", x: TX(6), y: TY(11), name: "唐僧", desc: "伙伴。在后方结法阵，为小圣和召唤物加护盾、回血，并拖慢怪物出手。可以移动。", cost: 22, icon: "regen" },
-  { id: "bajie", x: TX(7), y: TY(11), name: "猪八戒", desc: "伙伴。高血量肉盾，嘲讽周围怪物，钉耙击退小怪。可以移动。", cost: 20, requires: ["tang"], icon: "brave" },
-  { id: "wujing", x: TX(8), y: TY(11), name: "沙悟净", desc: "伙伴。降妖宝杖中距离重击，并给附近友军加护甲。可以移动。", cost: 20, requires: ["bajie"], icon: "atk" },
-  { id: "bailong", x: TX(9), y: TY(11), name: "白龙马", desc: "伙伴。沿一段路冲撞，留下水迹减速，专克飞行怪物。可以移动。", cost: 22, requires: ["wujing"], icon: "cloud" },
-  { id: "erlang", x: TX(10), y: TY(11), name: "二郎神", desc: "伙伴。单体爆发，指挥哮天犬扑咬后排精英。可以移动。", cost: 28, requires: ["bailong"], icon: "pierce" },
-  { id: "shitu", x: TX(7), y: TY(12), name: "师徒同心", desc: "召唤顶层。唐僧、猪八戒、沙悟净都点亮后，取经阵型一起增益。", cost: 30, requires: ["tang", "bajie", "wujing"], icon: "clone" },
+  { id: "tang", x: TX(6), y: TY(11), name: "唐僧", desc: "伙伴。在后方结法阵，为小圣和召唤物加护盾、回血，并拖慢怪物出手。可以移动。", cost: 22, icon: "regen", art: "tang_seng" },
+  { id: "bajie", x: TX(7), y: TY(11), name: "猪八戒", desc: "伙伴。高血量肉盾，嘲讽周围怪物，钉耙击退小怪。可以移动。", cost: 20, requires: ["tang"], icon: "brave", art: "zhu_ba_jie" },
+  { id: "wujing", x: TX(8), y: TY(11), name: "沙悟净", desc: "伙伴。降妖宝杖中距离重击，并给附近友军加护甲。可以移动。", cost: 20, requires: ["bajie"], icon: "atk", art: "sha_wu_jing" },
+  { id: "bailong", x: TX(9), y: TY(11), name: "白龙马", desc: "伙伴。沿一段路冲撞，留下水迹减速，专克飞行怪物。可以移动。", cost: 22, requires: ["wujing"], icon: "cloud", art: "bai_long_ma" },
+  { id: "erlang", x: TX(10), y: TY(11), name: "二郎神", desc: "伙伴。单体爆发，指挥哮天犬扑咬后排精英。可以移动。", cost: 28, requires: ["bailong"], icon: "pierce", art: "er_lang_shen" },
+  { id: "shitu", x: TX(7), y: TY(12), name: "师徒同心", desc: "召唤顶层。唐僧、猪八戒、沙悟净都点亮后，取经阵型一起增益。", cost: 30, requires: ["tang", "bajie", "wujing"], icon: "clone", art: "shi_tu_tong_xin" },
 ];
 
 export const KINDS = {

@@ -1205,7 +1205,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     if (G.mode === "tree") drawTree();
     else {
       if (!bgs[1]) ensureBgs();
-      if (G.mode === "levels") {
+      if (G.mode === "levels" || G.mode === "start") {
         ctx.drawImage(bgs[1], 0, 0);
       } else drawBattle();
     }
@@ -1279,13 +1279,14 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   function boot() {
     ensureBgs();
-    G.mode = "levels";
+    G.mode = "start";
     G.bg = bgs[1];
-    ui.showLevels();
+    ui.showStart();
     requestAnimationFrame(frame);
   }
 
-  function openTree() {
+  function openTree(from) {
+    G.treeReturn = from || (G.mode === "start" ? "start" : "levels");
     G.mode = "tree";
     G.panX = 0;
     G.panY = 0;
@@ -1320,6 +1321,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       } else drawNodeFace(g, node, 0, 0);
     },
     toLevels() { G.mode = "levels"; ui.showLevels(); },
+    toStart() { G.mode = "start"; ui.showStart(); },
     resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
     // 调试入口。enabled 为真时按钮高亮，点神通不扣仙缘；不改存档里的仙缘数字。
     debugEntry() {

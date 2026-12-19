@@ -19,9 +19,25 @@
   <div id="stage">
     <canvas id="view" width="480" height="270"></canvas>
 
-    <div id="loading">正在把小圣喊上山……</div>
+    <div id="loading" class="hidden">正在把小圣喊上山……</div>
 
-    <section id="screen-levels" class="overlay">
+    <section id="screen-start" class="overlay">
+      <video id="start-video" autoplay loop muted playsinline poster="assets/ui/start-bg.jpg">
+        <source src="assets/ui/start-bg.mp4" type="video/mp4" />
+      </video>
+      <div class="start-fade" aria-hidden="true"></div>
+      <div id="start-load" class="start-load">
+        <div class="start-load-track" aria-hidden="true"><i id="start-load-fill"></i></div>
+        <p id="start-load-text">加载中 0%</p>
+      </div>
+      <div id="start-menu" class="start-menu hidden">
+        <button type="button" class="start-link" id="btn-start-game"><span class="start-arrow" aria-hidden="true"></span>开始游戏</button>
+        <button type="button" class="start-link" id="btn-start-tree"><span class="start-arrow" aria-hidden="true"></span>升级天赋</button>
+      </div>
+    </section>
+
+    <section id="screen-levels" class="overlay hidden">
+      <button type="button" class="back" id="levels-back">返回</button>
       <header class="menu-head">
         <p class="eyebrow">俯视守线</p>
         <h1>小圣守山</h1>

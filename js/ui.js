@@ -3,9 +3,10 @@ import { LEVELS, NODES, NODE_SIZE, save, resetSave, rank, prereqMet, nextCost, m
 export function createUI(audio) {
   const $ = (id) => document.getElementById(id);
   let game = null;
+  let startMenuReady = false;
 
   function hideAll() {
-    for (const id of ["screen-levels", "tree-ui", "screen-pause", "screen-result", "loading"]) {
+    for (const id of ["screen-start", "screen-levels", "tree-ui", "screen-pause", "screen-result", "loading"]) {
       $(id).classList.add("hidden");
     }
   }
@@ -206,11 +207,23 @@ export function createUI(audio) {
 
   function bind(api) {
     game = api;
+    $("btn-start-game").addEventListener("click", () => {
+      audio.unlock();
+      api.toLevels();
+    });
+    $("btn-start-tree").addEventListener("click", () => {
+      audio.unlock();
+      api.openTree("start");
+    });
+    $("levels-back").addEventListener("click", () => api.toStart());
     $("btn-tree").addEventListener("click", () => {
       audio.unlock();
-      api.openTree();
+      api.openTree("levels");
     });
-    $("tree-back").addEventListener("click", () => api.toLevels());
+    $("tree-back").addEventListener("click", () => {
+      if (api.G.treeReturn === "start") api.toStart();
+      else api.toLevels();
+    });
     $("btn-reset").addEventListener("click", () => {
       if (!confirm("清除本机的仙缘、神通和通关记录？")) return;
       resetSave();
@@ -232,14 +245,44 @@ export function createUI(audio) {
     bind,
     showDetail,
     followDetail() { placeDetail(); },
+    setStartProgress(done, total) {
+      const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
+      $("start-load-fill").style.width = `${pct}%`;
+      $("start-load-text").textContent = `加载中 ${pct}%`;
+    },
+    revealStartMenu() {
+      startMenuReady = true;
+      $("start-load").classList.add("hidden");
+      $("start-menu").classList.remove("hidden");
+    },
+    showStart() {
+      hideAll();
+      $("screen-start").classList.remove("hidden");
+      $("loading").classList.add("hidden");
+      if (startMenuReady) {
+        $("start-load").classList.add("hidden");
+        $("start-menu").classList.remove("hidden");
+      } else {
+        $("start-load").classList.remove("hidden");
+        $("start-menu").classList.add("hidden");
+      }
+      const video = $("start-video");
+      video.muted = true;
+      const play = video.play();
+      if (play && play.catch) play.catch(() => {});
+    },
     showLevels() {
       hideAll();
+      const video = $("start-video");
+      if (video) video.pause();
       renderLevels();
       $("screen-levels").classList.remove("hidden");
       $("loading").classList.add("hidden");
     },
     showTree() {
       hideAll();
+      const video = $("start-video");
+      if (video) video.pause();
       refreshDock();
       $("tree-ui").classList.remove("hidden");
     },

@@ -26,6 +26,10 @@ for (const name of [
   "07_chuanxindingbang", "08_bangyingmantian", "13_fatianxiangdi", "18_huoyanjinjing",
   "19_shihouzhenzhen", "25_hufengjuanguai", "26_wuyinzhen", "27_dingshenfa",
   "28_tengyunfenglu", "30_yibangdingshanhe", "31_qianbangweishan", "32_fengleizhenyao",
+  "yuan_cheng_hao_mao_fen_shen", "jin_zhan_hao_mao_fen_shen", "ba_hao_mao", "chi_bang_fen_shen",
+  "bai_hou_xun_shan", "lei_gong", "dian_mu", "tu_di_shan_shen",
+  "tang_seng", "zhu_ba_jie", "sha_wu_jing", "bai_long_ma", "er_lang_shen",
+  "da_sheng_dian_bing", "feng_lei_he_bi", "shi_tu_tong_xin",
 ]) {
   files[name] = `assets/icons/skills/${name}.png`;
 }
@@ -47,39 +51,91 @@ function loadImage(src) {
   });
 }
 
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function loadVideo(video) {
+  if (video.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      video.removeEventListener("loadeddata", done);
+      video.removeEventListener("error", done);
+      resolve();
+    };
+    video.addEventListener("loadeddata", done);
+    video.addEventListener("error", done);
+  });
+}
+
 async function main() {
-  try {
-    await Promise.all([
-      document.fonts.load('8px "Fusion Pixel 8"', "小圣守山仙缘12×"),
-      document.fonts.load('12px "Fusion Pixel 12"', "小圣守山仙缘12×"),
-    ]);
-  } catch { /* 字体没齐时仍用已声明的像素字体 */ }
   const audio = createAudio();
   const ui = createUI(audio);
+  ui.showStart();
+  const started = performance.now();
+  let done = 0;
+  let total = 1;
+  const bump = () => {
+    done += 1;
+    ui.setStartProgress(done, total);
+  };
+  const track = (promise) => Promise.resolve(promise).then((value) => {
+    bump();
+    return value;
+  }, (err) => {
+    bump();
+    throw err;
+  });
+
+  total = Object.keys(files).length + 1 + 1 + 1 + 2 + 4 + 1;
+  ui.setStartProgress(0, total);
+  const imageJobs = Object.entries(files).map(([key, src]) => track(loadImage(src)).then((img) => [key, img]));
+  const fontJob = track(Promise.all([
+    document.fonts.load('8px "Fusion Pixel 8"', "小圣守山仙缘12×加载中%开始游戏升级天赋"),
+    document.fonts.load('12px "Fusion Pixel 12"', "小圣守山仙缘12×开始游戏升级天赋"),
+    document.fonts.ready,
+  ]).catch(() => {}));
+  const posterJob = track(loadImage("assets/ui/start-bg.jpg"));
+  const videoJob = track(loadVideo(document.getElementById("start-video")));
+  const jsonJobs = ["assets/sprites/px/slime.json", "assets/sprites/px/sporeling.json"].map((src) => (
+    track(fetch(src).then((r) => r.json()))
+  ));
+  const heroJobs = ["idle", "attack", "cast", "death"].map((name) => track((async () => {
+    const motion = await fetch(`assets/sprites/hero/${name}/motion.json`).then((r) => r.json());
+    const frames = await Promise.all(motion.durationsMs.map((_, i) => (
+      loadImage(`assets/sprites/hero/${name}/clean/frame_${String(i).padStart(3, "0")}.png`)
+    )));
+    return [name, {
+      frames,
+      durations: motion.durationsMs,
+      anchor: motion.anchor,
+      total: motion.totalMs,
+      loop: motion.loopPolicy === "cycle",
+    }];
+  })()));
+  const audioJob = track(audio.load().catch(() => {}));
+  const timeout = wait(15000).then(() => "timeout");
   try {
-    const entries = await Promise.all(Object.entries(files).map(async ([key, src]) => [key, await loadImage(src)]));
-    const images = Object.fromEntries(entries);
-    const [slime, sporeling] = await Promise.all([
-      fetch("assets/sprites/px/slime.json").then((r) => r.json()),
-      fetch("assets/sprites/px/sporeling.json").then((r) => r.json()),
+    const loaded = Promise.all([
+      Promise.all(imageJobs),
+      fontJob,
+      posterJob,
+      videoJob,
+      Promise.all(jsonJobs),
+      Promise.all(heroJobs),
+      audioJob,
     ]);
-    const heroAnims = {};
-    await Promise.all(["idle", "attack", "cast", "death"].map(async (name) => {
-      const motion = await fetch(`assets/sprites/hero/${name}/motion.json`).then((r) => r.json());
-      const frames = await Promise.all(motion.durationsMs.map((_, i) => (
-        loadImage(`assets/sprites/hero/${name}/clean/frame_${String(i).padStart(3, "0")}.png`)
-      )));
-      heroAnims[name] = {
-        frames,
-        durations: motion.durationsMs,
-        anchor: motion.anchor,
-        total: motion.totalMs,
-        loop: motion.loopPolicy === "cycle",
-      };
-    }));
+    const result = await Promise.race([loaded, timeout]);
+    if (result === "timeout") throw new Error("加载超时");
+    const [entries, , , , [slime, sporeling], heroEntries] = result;
+    const images = Object.fromEntries(entries);
+    const heroAnims = Object.fromEntries(heroEntries);
+    const elapsed = performance.now() - started;
+    if (elapsed < 1000) await wait(1000 - elapsed);
+    ui.setStartProgress(total, total);
+    ui.revealStartMenu();
     const game = createGame({ images, anims: { slime, sporeling }, heroAnims, audio, ui });
     ui.bind(game);
-    try { await audio.load(); } catch (err) { console.warn(err); }
     game.boot();
     window.__xs = game;
     window.__xsSave = save;
