@@ -18,6 +18,38 @@ export function createUI(audio) {
     return true;
   }
 
+  // 开始页背景视频播放保障（2026-12-20）：
+  // 载入阶段视频尚未缓冲好、或 iOS 省电模式/无手势环境会拒绝首次 play()，且被拒后不会自己恢复，
+  // 开始菜单就会停在 poster 静图。这里在菜单出现、数据就绪、回到前台与首次交互时重试。
+  let startVideoRetryOnTap = false;
+  function ensureStartVideo() {
+    const video = $("start-video");
+    if (!video) return;
+    if (document.body.dataset.screen !== "start") return;
+    if ($("screen-start").classList.contains("hidden")) return;
+    if (!video.paused && !video.ended) return;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+    const play = video.play();
+    if (play && play.catch) {
+      play.catch(() => {
+        if (startVideoRetryOnTap) return;
+        startVideoRetryOnTap = true;
+        const retry = () => {
+          startVideoRetryOnTap = false;
+          document.removeEventListener("pointerdown", retry, true);
+          document.removeEventListener("touchstart", retry, true);
+          ensureStartVideo();
+        };
+        document.addEventListener("pointerdown", retry, true);
+        document.addEventListener("touchstart", retry, true);
+      });
+    }
+  }
+
   function hideAll() {
     for (const id of ["screen-start", "screen-levels", "tree-ui", "screen-pause", "screen-result", "loading", "battle-hud"]) {
       $(id).classList.add("hidden");
@@ -109,10 +141,11 @@ export function createUI(audio) {
     const cr = canvas.getBoundingClientRect();
     const sw = lr.width;
     const sh = lr.height;
-    const nx = (cr.left - lr.left) + ((node.x + game.G.panX) / 480) * cr.width;
-    const ny = (cr.top - lr.top) + ((node.y + game.G.panY) / 270) * cr.height;
-    const nw = (NODE_SIZE / 480) * cr.width;
-    const nh = (NODE_SIZE / 270) * cr.height;
+    const zoom = game.G.treeZoom || 1;
+    const nx = (cr.left - lr.left) + ((node.x * zoom + game.G.panX) / 480) * cr.width;
+    const ny = (cr.top - lr.top) + ((node.y * zoom + game.G.panY) / 270) * cr.height;
+    const nw = ((NODE_SIZE * zoom) / 480) * cr.width;
+    const nh = ((NODE_SIZE * zoom) / 270) * cr.height;
     const pw = panel.offsetWidth;
     const ph = panel.offsetHeight;
     const gap = 8;
@@ -386,7 +419,13 @@ export function createUI(audio) {
       video.playsInline = true;
       video.setAttribute("playsinline", "");
       video.setAttribute("webkit-playsinline", "");
+      // 数据/首帧就绪后各重试一次；切回前台也重试（后台会暂停视频）。
+      video.addEventListener("loadeddata", ensureStartVideo);
+      video.addEventListener("canplay", ensureStartVideo);
     }
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) ensureStartVideo();
+    });
     syncFullscreenBtn();
     document.addEventListener("fullscreenchange", syncFullscreenBtn);
     document.addEventListener("webkitfullscreenchange", syncFullscreenBtn);
@@ -459,6 +498,7 @@ export function createUI(audio) {
       startMenuReady = true;
       $("start-load").classList.add("hidden");
       $("start-menu").classList.remove("hidden");
+      ensureStartVideo();
     },
     showStart() {
       hideAll();
@@ -473,14 +513,7 @@ export function createUI(audio) {
         $("start-load").classList.remove("hidden");
         $("start-menu").classList.add("hidden");
       }
-      const video = $("start-video");
-      video.muted = true;
-      video.defaultMuted = true;
-      video.playsInline = true;
-      video.setAttribute("playsinline", "");
-      video.setAttribute("webkit-playsinline", "");
-      const play = video.play();
-      if (play && play.catch) play.catch(() => {});
+      ensureStartVideo();
     },
     showLevels() {
       hideAll();

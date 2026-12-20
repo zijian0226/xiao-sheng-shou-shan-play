@@ -61,7 +61,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     pointerIn: false,
     panX: 0,
     panY: 0,
-    selected: "vajra",
+    treeZoom: 1,
+    selected: "sweep",
     cd: {},
     shake: 0,
     bg: null,
@@ -1266,7 +1267,9 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.fillRect(0, 0, VW, VH);
     ctx.save();
     ctx.translate(Math.round(G.panX), Math.round(G.panY));
-    ctx.lineWidth = 1;
+    ctx.scale(G.treeZoom, G.treeZoom);
+    // 线宽按缩放反比，屏幕上的描边粗细始终约等于 1 个逻辑像素（与缩放前一致）。
+    ctx.lineWidth = 1 / G.treeZoom;
     for (const node of NODES) {
       const planned = isPlanned(node);
       const col = factionColor(node);
@@ -1423,12 +1426,68 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     };
   }
 
+  // 神通树视角（2026-12-20）：单指拖拽平移、双指捏合缩放、滚轮/触控板缩放。
+  // 屏幕逻辑坐标 p 与世界坐标的关系：p = world * zoom + pan；节点仍用 24px 逻辑网格。
+  const TREE_ZOOM_MIN = 0.6;
+  const TREE_ZOOM_MAX = 2.6;
+  const TREE_BOUNDS = (() => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of NODES) {
+      x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
+      x1 = Math.max(x1, n.x + NODE_SIZE); y1 = Math.max(y1, n.y + NODE_SIZE);
+    }
+    return { x0, y0, x1, y1 };
+  })();
+  const pointers = new Map();
   let drag = null;
+  let pinch = null;
+
+  // 保证树至少留 72 逻辑像素在屏内，缩放/拖拽都不会把树完全推出视野。
+  function clampTreePan() {
+    const z = G.treeZoom;
+    const keep = 72;
+    G.panX = clamp(G.panX, keep - TREE_BOUNDS.x1 * z, VW - keep - TREE_BOUNDS.x0 * z);
+    G.panY = clamp(G.panY, keep - TREE_BOUNDS.y1 * z, VH - keep - TREE_BOUNDS.y0 * z);
+  }
+  function treeWorld(p) {
+    return { x: (p.x - G.panX) / G.treeZoom, y: (p.y - G.panY) / G.treeZoom };
+  }
+  function pinchInfo(ids) {
+    const a = pointers.get(ids[0]);
+    const b = pointers.get(ids[1]);
+    if (!a || !b) return null;
+    const pa = pt(a);
+    const pb = pt(b);
+    return {
+      dist: Math.hypot(pa.x - pb.x, pa.y - pb.y),
+      mid: { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 },
+    };
+  }
+  function beginPinch() {
+    const ids = [...pointers.keys()].slice(0, 2);
+    const info = pinchInfo(ids);
+    if (!info || info.dist < 1) return;
+    // 记录双指中点对应的世界点：缩放全程让这个点跟着手指中点走，视觉不跑偏。
+    pinch = { ids, dist0: info.dist, zoom0: G.treeZoom, world: treeWorld(info.mid) };
+    drag = null;
+  }
+  function handOffToSinglePointer() {
+    pinch = null;
+    if (pointers.size === 1) {
+      const [id, pos] = pointers.entries().next().value;
+      // 从捏合过渡到单指拖拽：标记 moved，抬指时不误触节点。
+      drag = { x: pos.clientX, y: pos.clientY, panX: G.panX, panY: G.panY, moved: true, pointerId: id };
+    } else drag = null;
+  }
   function nodeHitPad() {
     const rect = canvas.getBoundingClientRect();
     const cssPad = 22;
-    return Math.max(0, cssPad * (VW / Math.max(1, rect.width)) - NODE_SIZE / 2);
+    return Math.max(0, (cssPad * (VW / Math.max(1, rect.width))) / G.treeZoom - NODE_SIZE / 2);
   }
+
+  // 手势监听统一挂在 document（捕获阶段）：双指操作时经常有一根手指落在详情浮窗、图例或
+  // 底部 dock 上，只监听 canvas 会漏掉那根手指、导致捏合失效。树界面内所有 pointer 都计入。
+  let suppressTreeClickUntil = 0;
 
   canvas.addEventListener("pointerdown", (e) => {
     const p = pt(e);
@@ -1439,61 +1498,113 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       return;
     }
     if (handleBattleTool(p)) return;
-    if (G.mode === "tree") {
-      drag = { x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY, moved: false, pointerId: e.pointerId };
-    }
   });
   canvas.addEventListener("pointermove", (e) => {
     G.pointer = pt(e);
     G.pointerIn = true;
-    if (!drag || G.mode !== "tree") return;
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (G.mode !== "tree") return;
+    pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    if (pointers.size === 1) {
+      drag = {
+        x: e.clientX, y: e.clientY, panX: G.panX, panY: G.panY,
+        moved: false, pointerId: e.pointerId,
+        // 只有从画布上起手的单指才参与节点点击；按在按钮/浮窗上仍按 UI 处理。
+        onCanvas: e.target === canvas,
+      };
+      pinch = null;
+    } else if (pointers.size >= 2) {
+      beginPinch();
+      // 捏合后短时间内吞掉 click，避免手指落点恰好是「点亮」等按钮时误触。
+      suppressTreeClickUntil = performance.now() + 350;
+    }
+  }, true);
+  document.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    if (G.mode !== "tree") return;
+    // 兜底：如果已有两指在屏上而还没进入捏合，立刻开始。
+    if (!pinch && pointers.size >= 2) beginPinch();
+    if (pinch) {
+      const info = pinchInfo(pinch.ids);
+      if (!info) return;
+      const zoom = clamp(pinch.zoom0 * (info.dist / pinch.dist0), TREE_ZOOM_MIN, TREE_ZOOM_MAX);
+      G.treeZoom = zoom;
+      // 以双指中点为锚：该中点对应的世界点始终跟着手指中点走。
+      G.panX = info.mid.x - pinch.world.x * zoom;
+      G.panY = info.mid.y - pinch.world.y * zoom;
+      clampTreePan();
+      ui.followDetail();
+      return;
+    }
+    if (!drag || drag.pointerId !== e.pointerId) return;
     const rect = canvas.getBoundingClientRect();
     const dx = ((e.clientX - drag.x) / rect.width) * VW;
     const dy = ((e.clientY - drag.y) / rect.height) * VH;
-    if (Math.hypot(dx, dy) > 8) {
-      drag.moved = true;
-      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    }
+    if (Math.hypot(dx, dy) > 8) drag.moved = true;
     G.panX = drag.panX + dx;
     G.panY = drag.panY + dy;
+    clampTreePan();
     ui.followDetail();
-  });
-  function endDrag(e) {
-    if (drag && drag.pointerId != null) {
-      try { canvas.releasePointerCapture(drag.pointerId); } catch { /* ignore */ }
+  }, true);
+  function finishTreePointer(e, cancelled) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (G.mode !== "tree") { pinch = null; drag = null; return; }
+    if (pinch) {
+      // 捏合中抬起一指：结束缩放，剩余一指转为拖拽（不触发点击）。
+      if (pinch.ids.includes(e.pointerId) || pointers.size < 2) {
+        suppressTreeClickUntil = Math.max(suppressTreeClickUntil, performance.now() + 300);
+        handOffToSinglePointer();
+      }
+      return;
     }
-    if (e && drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
-  }
-  canvas.addEventListener("pointercancel", (e) => {
-    endDrag(e);
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const wasTap = !cancelled && !drag.moved && drag.onCanvas;
     drag = null;
-  });
-  canvas.addEventListener("pointerup", (e) => {
-    endDrag(e);
-    if (drag && !drag.moved && G.mode === "tree") {
-      const p = pt(e);
-      const wx = p.x - G.panX;
-      const wy = p.y - G.panY;
-      const pad = nodeHitPad();
-      let best = null;
-      let bestD = Infinity;
-      for (const node of NODES) {
-        if (wx >= node.x - pad && wx < node.x + NODE_SIZE + pad && wy >= node.y - pad && wy < node.y + NODE_SIZE + pad) {
-          const d = Math.hypot(wx - (node.x + NODE_SIZE / 2), wy - (node.y + NODE_SIZE / 2));
-          if (d < bestD) {
-            best = node;
-            bestD = d;
-          }
+    if (!wasTap) return;
+    const p = pt(e);
+    const w = treeWorld(p);
+    const pad = nodeHitPad();
+    let best = null;
+    let bestD = Infinity;
+    for (const node of NODES) {
+      if (w.x >= node.x - pad && w.x < node.x + NODE_SIZE + pad && w.y >= node.y - pad && w.y < node.y + NODE_SIZE + pad) {
+        const d = Math.hypot(w.x - (node.x + NODE_SIZE / 2), w.y - (node.y + NODE_SIZE / 2));
+        if (d < bestD) {
+          best = node;
+          bestD = d;
         }
       }
-      if (best) {
-        G.selected = best.id;
-        ui.showDetail(best);
-        audio.play("click", 0.3);
-      }
     }
-    drag = null;
-  });
+    if (best) {
+      G.selected = best.id;
+      ui.showDetail(best);
+      audio.play("click", 0.3);
+    }
+  }
+  document.addEventListener("pointerup", (e) => finishTreePointer(e, false), true);
+  document.addEventListener("pointercancel", (e) => finishTreePointer(e, true), true);
+  // 捏合结束后的短窗口内吞掉 click（捕获阶段、先于按钮自己的监听注册）。
+  document.addEventListener("click", (e) => {
+    if (performance.now() >= suppressTreeClickUntil) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
+  // 桌面预览/触控板：滚轮或双指捏合（浏览器以 ctrl+wheel 上报）以指针为中心缩放。
+  document.addEventListener("wheel", (e) => {
+    if (G.mode !== "tree") return;
+    e.preventDefault();
+    const p = pt(e);
+    const world = treeWorld(p);
+    const zoom = clamp(G.treeZoom * Math.exp(-e.deltaY * 0.0015), TREE_ZOOM_MIN, TREE_ZOOM_MAX);
+    G.treeZoom = zoom;
+    G.panX = p.x - world.x * zoom;
+    G.panY = p.y - world.y * zoom;
+    clampTreePan();
+    ui.followDetail();
+  }, { passive: false });
   canvas.addEventListener("pointerleave", () => { G.pointerIn = false; });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") ui.pause();
@@ -1531,10 +1642,15 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   function openTree(from) {
     G.treeReturn = from || (G.mode === "start" ? "start" : "levels");
     G.mode = "tree";
+    G.treeZoom = 1;
     G.panX = 0;
     // 单根树从下往上（E-008 / 方案 §7）：根 sweep 在 y=316（底部居中），默认 panY=0 时在 270 屏外。
     // 初始下移 110 让根部入屏（可视 y≈110–380），向上拖可看顶部树冠。
     G.panY = -110;
+    pointers.clear();
+    drag = null;
+    pinch = null;
+    suppressTreeClickUntil = 0;
     ui.showTree();
     const node = NODES.find((n) => n.id === G.selected) || NODES[1];
     ui.showDetail(node);
