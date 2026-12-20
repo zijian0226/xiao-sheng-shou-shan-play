@@ -20,8 +20,9 @@ const files = {
   zombie: "assets/sprites/px/zombie.png",
   goblin: "assets/sprites/px/goblin.png",
   bat: "assets/sprites/px/bat.png",
-  slime16: "assets/sprites/px/slime.png",
-  spore16: "assets/sprites/px/sporeling.png",
+  // E2-S10（Q8-C）：黏液/孢子回 32×32 原版 1:1（原 px/ 16×16 降采样版停用）
+  slime32: "assets/sprites/slime.png",
+  spore32: "assets/sprites/sporeling.png",
   imp: "assets/sprites/px/imp.png",
   cultist: "assets/sprites/px/cultist.png",
   ogre: "assets/sprites/px/ogre.png",
@@ -39,7 +40,8 @@ for (const name of [
   files[name] = `assets/icons/skills/${name}.png`;
 }
 
-for (const [who, dir] of [["esk", "elite-skel"], ["ebow", "elite-bow"]]) {
+// E2-S09（Q8-C）：精英骷髅/弓手回 48×48 原件 1:1（旧 elite-skel/、elite-bow/ 24px 副本停用）
+for (const [who, dir] of [["esk", "grunt"], ["ebow", "hunter"]]) {
   for (const face of DIRS) {
     for (const state of STATES) {
       files[`${who}-${face}-${state}`] = `assets/sprites/${dir}/${face}-${state}.png`;
@@ -102,7 +104,7 @@ async function main() {
   ]).catch(() => {}));
   const posterJob = track(loadImage("assets/ui/start-bg.jpg"));
   const videoJob = track(loadVideo(document.getElementById("start-video")));
-  const jsonJobs = ["assets/sprites/px/slime.json", "assets/sprites/px/sporeling.json"].map((src) => (
+  const jsonJobs = ["assets/sprites/slime.json", "assets/sprites/sporeling.json"].map((src) => (
     track(fetch(src).then((r) => r.json()))
   ));
   const heroJobs = ["idle", "attack", "cast", "death"].map((name) => track((async () => {

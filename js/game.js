@@ -918,6 +918,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     let sw = 16;
     let sh = 16;
     let flip = false;
+    // 脚底对齐偏移：48px 原件脚底在帧内第 41 行（原 24px 副本在第 20 行），下移 3px 保持与旧版同一落地点。
+    let foot = 2;
     const state = e.state === "attack" ? "attack" : e.state === "move" ? "move" : "idle";
     if (e.sheet === "hero") {
       drawHeroFrame(e);
@@ -952,22 +954,24 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       const rects = (book && (book[key] || book[`${state}_left`] || book.idle_left)) || [[0, 0, 16, 16, 120]];
       const frame = Math.floor(e.anim * 8) % rects.length;
       const r = rects[frame];
-      img = images[e.sprite === "slime" ? "slime16" : "spore16"];
+      img = images[e.sprite === "slime" ? "slime32" : "spore32"];
       sx = r[0]; sy = r[1]; sw = r[2]; sh = r[3];
     } else if (e.sheet === "foozle") {
       const who = e.sprite;
       const face = e.facing === "right" ? "right" : "left";
       img = images[`${who}-${face}-${state}`] || images[`${who}-left-idle`];
-      sw = 24; sh = 24;
+      // E2-S09（Q8-C）：回到 48×48 原件 1:1，不再用 24px 降采样副本。
+      sw = 48; sh = 48;
+      foot = 5;
       const frames = (FOO_FRAMES[who] && FOO_FRAMES[who][state]) || 6;
       const frame = Math.floor(e.anim * 10) % frames;
-      sx = frame * 24;
+      sx = frame * 48;
     }
     if (!img) return;
     const dw = sw;
     const dh = sh;
     const dx = Math.round(e.x - dw / 2);
-    const dy = Math.round(e.y - dh + 2);
+    const dy = Math.round(e.y - dh + foot);
     ctx.save();
     if (e.flash > 0) ctx.globalAlpha = 1;
     if (flip) {

@@ -96,6 +96,8 @@ export function createUI(audio) {
   function renderLevels() {
     const box = $("level-list");
     box.replaceChildren();
+    const xianEl = $("levels-xian");
+    if (xianEl) xianEl.textContent = `仙缘 ${save.xian}`;
     for (const level of LEVELS) {
       const open = level.id === 1 || save.cleared[level.id - 1];
       const btn = document.createElement("button");

@@ -403,6 +403,20 @@ h2 {
   top: max(8px, env(safe-area-inset-top, 0px));
   left: max(8px, env(safe-area-inset-left, 0px));
 }
+/* E2-S08（DR-11）：选关页右上角当前仙缘余额，与左上角返回按钮对称。 */
+.xian-badge {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--gold);
+  background: rgba(8, 10, 16, 0.9);
+  border: 1px solid #5a4630;
+  font-size: 12px;
+  line-height: 12px;
+  pointer-events: none;
+}
 .texty {
   top: max(8px, env(safe-area-inset-top, 0px));
   right: max(8px, env(safe-area-inset-right, 0px));
