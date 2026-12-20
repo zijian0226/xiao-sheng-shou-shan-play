@@ -1,4 +1,4 @@
-import { LEVELS, NODES, NODE_SIZE, save, resetSave, clearTreeResetNotice, rank, prereqMet, nextCost, maxRank, suggestedLevel, isPlanned, isPath } from "./data.js";
+import { LEVELS, NODES, NODE_SIZE, FACTIONS, save, resetSave, clearTreeResetNotice, rank, prereqMet, nextCost, maxRank, suggestedLevel, isPlanned, isPath } from "./data.js";
 
 // 旧档整体回档后的一次性提示（方案 §8.1 / SV-05）：复用现有文本元素显示，不新造 DOM/CSS。
 const TREE_RESET_NOTICE = "神通树已改版为单根树，存档已回档";
@@ -74,7 +74,7 @@ export function createUI(audio) {
       kicker.textContent = `第 ${level.id} 关`;
       const name = document.createElement("strong");
       name.classList.add("fit-text");
-      fillKeep(name, level.name, 120, '12px "Fusion Pixel 12"');
+      fillKeep(name, level.name, 224, '18px "Fusion Pixel 12"');
       const blight = document.createElement("span");
       blight.className = "keep";
       blight.textContent = `妖气侵蚀 +${level.blight.toFixed(2)}/秒`;
@@ -116,7 +116,7 @@ export function createUI(audio) {
     const pw = panel.offsetWidth;
     const ph = panel.offsetHeight;
     const gap = 8;
-    const obstacles = ["tree-dock", "btn-reset", "tree-back"].map((id) => {
+    const obstacles = ["tree-dock", "btn-reset", "tree-back", "tree-legend", "tree-hint"].map((id) => {
       const el = $(id);
       const r = el.getBoundingClientRect();
       return {
@@ -161,28 +161,34 @@ export function createUI(audio) {
     const owned = have >= maxRank(node);
     panel.classList.toggle("planned", planned);
     $("detail-name").textContent = locked ? "？" : node.name;
+    const fac = FACTIONS[node.faction] || FACTIONS.cross;
+    const chip = $("detail-faction");
+    if (chip) {
+      chip.textContent = fac.name;
+      chip.style.background = fac.color;
+    }
     $("detail-desc").classList.add("fit-text");
-    fillKeep($("detail-desc"), locked ? "点亮前置之后才会显形。" : node.desc, 176, '8px "Fusion Pixel 8"');
+    fillKeep($("detail-desc"), locked ? "点亮前置之后才会显形。" : node.desc, 216, '12px "Fusion Pixel 12"');
     const costEl = $("detail-cost");
     costEl.classList.add("fit-text", "keep-gap");
     if (planned) {
       // 旧存档里已经买过的未开放节点：保留、不退款、也不再扣费。
-      fillKeep(costEl, have > 0 ? "已购 · 未开放" : "未开放", 176, '8px "Fusion Pixel 8"');
+      fillKeep(costEl, have > 0 ? "已购 · 未开放" : "未开放", 216, '12px "Fusion Pixel 12"');
       buy.classList.add("hidden");
       buy.disabled = true;
     } else if (locked) {
-      fillKeep(costEl, "前置未点亮", 176, '8px "Fusion Pixel 8"');
+      fillKeep(costEl, "前置未点亮", 216, '12px "Fusion Pixel 12"');
       buy.classList.add("hidden");
       buy.disabled = true;
     } else if (owned) {
-      fillKeep(costEl, path ? "已点亮 · 前置" : "已点亮", 176, '8px "Fusion Pixel 8"');
+      fillKeep(costEl, path ? "已点亮 · 前置" : "已点亮", 216, '12px "Fusion Pixel 12"');
       buy.classList.add("hidden");
       buy.disabled = true;
     } else {
       const label = path
         ? `前置 · 消耗 ${cost} 仙缘（点亮后解锁后续）`
         : `可点亮 · 消耗 ${cost} 仙缘`;
-      fillKeep(costEl, label, 176, '8px "Fusion Pixel 8"');
+      fillKeep(costEl, label, 216, '12px "Fusion Pixel 12"');
       buy.classList.remove("hidden");
       buy.disabled = false;
       buy.textContent = "点亮";
@@ -192,7 +198,7 @@ export function createUI(audio) {
       if (planned) return;
       const res = game.buy(node.id);
       showDetail(node);
-      if (!res.ok) fillKeep($("detail-cost"), res.reason, 176, '8px "Fusion Pixel 8"');
+      if (!res.ok) fillKeep($("detail-cost"), res.reason, 216, '12px "Fusion Pixel 12"');
     };
     placeDetail();
   }
@@ -260,7 +266,7 @@ export function createUI(audio) {
     $("dock-name").textContent = level.name;
     const note = $("dock-note");
     note.classList.add("dock-note", "fit-text", "keep-gap");
-    fillKeep(note, `妖气 +${level.blight.toFixed(2)}/秒 · 仙缘 ×${level.xianMul}`, 156, '8px "Fusion Pixel 8"');
+    fillKeep(note, `妖气 +${level.blight.toFixed(2)}/秒 · 仙缘 ×${level.xianMul}`, 210, '12px "Fusion Pixel 12"');
   }
 
   function button(text, fn) {
@@ -350,8 +356,26 @@ export function createUI(audio) {
     }, true);
   }
 
+  // 派系图例（2026-12-20）：从 FACTIONS 统一生成，颜色只表示派系。
+  function buildLegend() {
+    const box = $("tree-legend");
+    if (!box || box.childElementCount) return;
+    for (const fac of Object.values(FACTIONS)) {
+      const row = document.createElement("span");
+      row.className = "legend-row";
+      const dot = document.createElement("i");
+      dot.className = "legend-dot";
+      dot.style.background = fac.color;
+      const label = document.createElement("span");
+      label.textContent = fac.name;
+      row.append(dot, label);
+      box.append(row);
+    }
+  }
+
   function bind(api) {
     game = api;
+    buildLegend();
     // 正式模式（无 ?debug=1）：按钮直接隐藏并禁用，浏览器里也不绑可用入口。
     syncDebugButtons();
     bindTapCompat();
@@ -538,9 +562,9 @@ export function createUI(audio) {
         $("result-win").classList.add("hidden");
         $("result-fail").classList.remove("hidden");
         for (const [id, text, font, width] of [
-          ["fail-end", "此战已终", '12px "Fusion Pixel 12"', 144],
-          ["fail-line", "山门仍未守住", '8px "Fusion Pixel 8"', 144],
-          ["fail-xian", `获得仙缘：${r.xian}`, '12px "Fusion Pixel 12"', 144],
+          ["fail-end", "此战已终", '18px "Fusion Pixel 12"', 240],
+          ["fail-line", "山门仍未守住", '12px "Fusion Pixel 12"', 240],
+          ["fail-xian", `获得仙缘：${r.xian}`, '18px "Fusion Pixel 12"', 240],
         ]) {
           const el = $(id);
           el.classList.add("fit-text");

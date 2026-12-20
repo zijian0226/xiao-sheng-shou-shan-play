@@ -1,7 +1,24 @@
 import {
   KINDS, LEVELS, NODES, NODE_SIZE, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
-  isPlanned,
+  isPlanned, FACTIONS,
 } from "./data.js";
+
+// 派系配色（2026-12-20）：颜色只表示派系；状态继续用亮度、描边样式和角标区分。
+const tintCache = new Map();
+// tint(hex, t, base)：把 hex 向 base 混合 t（0=原色，1=完全 base），结果缓存复用。
+function tint(hex, t, base = "#0b0d12") {
+  const key = hex + "|" + t + "|" + base;
+  const hit = tintCache.get(key);
+  if (hit) return hit;
+  const p = (s, i) => parseInt(s.slice(i, i + 2), 16);
+  const r = p(hex, 1), g = p(hex, 3), b = p(hex, 5);
+  const br = p(base, 1), bg = p(base, 3), bb = p(base, 5);
+  const m = (a, c) => Math.round(a + (c - a) * t).toString(16).padStart(2, "0");
+  const out = "#" + m(r, br) + m(g, bg) + m(b, bb);
+  tintCache.set(key, out);
+  return out;
+}
+const factionColor = (node) => (FACTIONS[node.faction] || FACTIONS.cross).color;
 
 const HERO_X = 68;
 const HERO_Y = 136;
@@ -1252,6 +1269,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.lineWidth = 1;
     for (const node of NODES) {
       const planned = isPlanned(node);
+      const col = factionColor(node);
       for (const pid of node.requires || []) {
         const parent = NODES.find((n) => n.id === pid);
         if (!parent) continue;
@@ -1261,33 +1279,48 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
           ctx.lineTo(x2, y2);
         }
         const on = rank(node.id) > 0;
-        // 未开放节点的连线压暗，和已开放但未点亮的连路线分开看。
-        ctx.strokeStyle = planned ? (on ? "#4c4634" : "#231f15") : on ? "#e6c15a" : "#4a3b24";
+        // 连线取子节点的派系色：已点亮亮、未点亮中暗、未开放更暗，三层亮度就能读出进度。
+        ctx.strokeStyle = planned ? tint(col, 0.8) : on ? tint(col, 0.3) : tint(col, 0.55);
         ctx.stroke();
       }
     }
     for (const node of NODES) {
       const planned = isPlanned(node);
+      const col = factionColor(node);
       const owned = rank(node.id) >= maxRank(node);
       const partial = rank(node.id) > 0 && !owned;
       const ready = !planned && prereqMet(node) && !owned;
-      ctx.fillStyle = planned ? "#08090c" : owned || partial ? "#102033" : ready ? "#12141c" : "#0b0c10";
+      const locked = !planned && !prereqMet(node) && rank(node.id) <= 0;
+      // 派系色进底色与描边：已点亮最满、可购买略浅、前置未满足/未开放压暗。
+      ctx.fillStyle = planned ? tint(col, 0.9, "#08090c")
+        : owned || partial ? tint(col, 0.74)
+          : ready ? tint(col, 0.86) : tint(col, 0.9);
       ctx.fillRect(node.x, node.y, NODE_SIZE, NODE_SIZE);
       if (planned) {
         // 未开放（Q3=C）：图标压暗 + 灰色「未」角标，和「前置未满足」的问号区分开。
         drawPlannedFace(ctx, node, node.x, node.y);
-      } else if (!prereqMet(node) && rank(node.id) <= 0) {
-        ctx.fillStyle = "#666";
+      } else if (locked) {
+        ctx.fillStyle = tint(col, 0.32);
         ctx.font = FONT8;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("?", node.x + NODE_SIZE / 2, node.y + NODE_SIZE / 2 + 1);
       } else drawNodeFace(ctx, node);
       ctx.strokeStyle = G.selected === node.id ? "#ffffff"
-        : planned ? (owned || partial ? "#46525e" : "#2e3034")
-          : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
+        : planned ? tint(col, 0.72)
+          : locked ? tint(col, 0.56)
+            : col;
       // 描边画在 24px 格子外侧，不盖住图标自己的像素。
       ctx.strokeRect(node.x - 0.5, node.y - 0.5, NODE_SIZE + 1, NODE_SIZE + 1);
+      // 可购买：外圈脉动金色描边（金=可行动，色=派系，两层不抢）。
+      if (ready) {
+        const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(G.time * 4.5 + (node.x + node.y) * 0.015));
+        ctx.save();
+        ctx.globalAlpha = pulse;
+        ctx.strokeStyle = "#ffe27a";
+        ctx.strokeRect(node.x - 2.5, node.y - 2.5, NODE_SIZE + 5, NODE_SIZE + 5);
+        ctx.restore();
+      }
       if ((node.max || 1) > 1 && rank(node.id) > 0) {
         ctx.fillStyle = "#e6c15a";
         for (let i = 0; i < rank(node.id); i++) ctx.fillRect(node.x + 2 + i * 3, node.y + NODE_SIZE - 2, 2, 1);
@@ -1530,7 +1563,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       g.imageSmoothingEnabled = false;
       g.clearRect(0, 0, canvasEl.width, canvasEl.height);
       const planned = isPlanned(node);
-      g.fillStyle = planned ? "#08090c" : "#12141c";
+      const col = factionColor(node);
+      g.fillStyle = planned ? tint(col, 0.9, "#08090c") : tint(col, 0.82);
       g.fillRect(0, 0, NODE_SIZE, NODE_SIZE);
       const locked = !planned && !prereqMet(node) && rank(node.id) <= 0;
       if (drawPlannedFace(g, node, 0, 0)) {
