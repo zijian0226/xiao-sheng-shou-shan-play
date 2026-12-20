@@ -462,6 +462,13 @@ h2 {
 }
 #detail-cost { color: var(--gold) !important; }
 #detail .btn { margin-top: 6px; }
+/* 未开放节点（Q3=C）：详情整体压暗，「未开放」文案由 js/ui.js 写入 #detail-cost。 */
+#detail.planned { border-color: #5a5a5a; box-shadow: 1px 1px 0 #000; }
+#detail.planned .detail-head { border-bottom-color: #5a5a5a; }
+#detail.planned #detail-name,
+#detail.planned #detail-icon,
+#detail.planned #detail-desc { opacity: 0.55; }
+#detail.planned #detail-cost { color: #9a9a9a !important; }
 
 #tree-dock {
   position: absolute;
@@ -591,6 +598,9 @@ h2 {
   pointer-events: none;
 }
 .hud-tools .hud-btn { position: relative; }
+/* 发布门禁（E5-S04 / Q7=A）：没有 ?debug=1 时整个工具组不显示也不占位。
+   容器是绝对定位在右上角、pointer-events:none，隐藏后不影响左下 #btn-pause 与画面排版。 */
+body:not(.debug-mode) .hud-tools { display: none; }
 #btn-speed.on, #btn-debug.on {
   border-color: #ffe56a;
   color: #ffe56a;

@@ -6,6 +6,11 @@ import { createUI } from "./ui.js";
 const DIRS = ["down", "up", "left", "right"];
 const STATES = ["idle", "move", "attack", "hurt", "death"];
 
+// E5-S04 / Q7=A 发布门禁：只有 URL 带 ?debug=1 才打开调试与倍速，并且才挂 window.__xs。
+// 正式模式（默认，无参数）下：不显示调试/倍速按钮、不能免费点亮、不能切倍速、不暴露调试对象。
+const DEBUG_ALLOWED = new URLSearchParams(window.location.search).get("debug") === "1";
+if (DEBUG_ALLOWED) document.body.classList.add("debug-mode");
+
 const files = {
   battlefield: "assets/maps/battlefield.png",
   monkey24: "assets/sprites/custom/monkey24.png",
@@ -134,11 +139,13 @@ async function main() {
     if (elapsed < 1000) await wait(1000 - elapsed);
     ui.setStartProgress(total, total);
     ui.revealStartMenu();
-    const game = createGame({ images, anims: { slime, sporeling }, heroAnims, audio, ui });
+    const game = createGame({ images, anims: { slime, sporeling }, heroAnims, audio, ui, debugAllowed: DEBUG_ALLOWED });
     ui.bind(game);
     game.boot();
-    window.__xs = game;
-    window.__xsSave = save;
+    if (DEBUG_ALLOWED) {
+      window.__xs = game;
+      window.__xsSave = save;
+    }
   } catch (err) {
     console.error(err);
     ui.fail(`素材没能齐：${err.message || err}`);

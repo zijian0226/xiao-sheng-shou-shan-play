@@ -1,9 +1,22 @@
-import { LEVELS, NODES, NODE_SIZE, save, resetSave, rank, prereqMet, nextCost, maxRank, suggestedLevel } from "./data.js";
+import { LEVELS, NODES, NODE_SIZE, save, resetSave, clearTreeResetNotice, rank, prereqMet, nextCost, maxRank, suggestedLevel, isPlanned, isPath } from "./data.js";
+
+// 旧档整体回档后的一次性提示（方案 §8.1 / SV-05）：复用现有文本元素显示，不新造 DOM/CSS。
+const TREE_RESET_NOTICE = "神通树已改版为单根树，存档已回档";
 
 export function createUI(audio) {
   const $ = (id) => document.getElementById(id);
   let game = null;
   let startMenuReady = false;
+  let levelsLeadDefault = null;
+  let treeHintDefault = null;
+
+  // 若存档带一次性回档提示：写入现有提示元素并立即清标记 + 落盘（只出现一次）。
+  function showTreeResetNotice(el) {
+    if (!el || !save.treeResetNotice) return false;
+    el.textContent = TREE_RESET_NOTICE;
+    clearTreeResetNotice();
+    return true;
+  }
 
   function hideAll() {
     for (const id of ["screen-start", "screen-levels", "tree-ui", "screen-pause", "screen-result", "loading", "battle-hud"]) {
@@ -11,8 +24,33 @@ export function createUI(audio) {
     }
   }
 
+  // E5-S04：倍速与调试按钮只在 ?debug=1 下存在。正式模式直接隐藏并停止同步。
+  function debugAllowed() {
+    return !!(game && game.debugAllowed);
+  }
+
+  function hideDebugButtons() {
+    syncDebugButtons();
+  }
+
+  // 调试/倍速按钮唯一的显隐开关：正式模式加 hidden（CSS body:not(.debug-mode) .hud-tools 是第二道保险）并禁用。
+  function syncDebugButtons() {
+    const allow = debugAllowed();
+    for (const id of ["btn-speed", "btn-debug"]) {
+      const btn = $(id);
+      if (!btn) continue;
+      btn.classList.toggle("hidden", !allow);
+      btn.disabled = !allow;
+    }
+  }
+
   function syncBattleHud() {
     if (!game) return;
+    if (!debugAllowed()) {
+      hideDebugButtons();
+      return;
+    }
+    syncDebugButtons();
     const speed = game.G.speed || 1;
     const speedBtn = $("btn-speed");
     const debugBtn = $("btn-debug");
@@ -115,27 +153,43 @@ export function createUI(audio) {
     const have = rank(node.id);
     const cost = nextCost(node);
     const buy = $("detail-buy");
-    const locked = !prereqMet(node) && have <= 0;
+    // 未开放（Q3=C）：节点还在树里占位，详情照常给名字和说明，但只能看不能买。
+    const planned = isPlanned(node);
+    // 前置通路（C1）：可买但自身无独立效果，代价行必须明示「前置」与解锁关系。
+    const path = !planned && isPath(node);
+    const locked = !planned && !prereqMet(node) && have <= 0;
     const owned = have >= maxRank(node);
+    panel.classList.toggle("planned", planned);
     $("detail-name").textContent = locked ? "？" : node.name;
     $("detail-desc").classList.add("fit-text");
     fillKeep($("detail-desc"), locked ? "点亮前置之后才会显形。" : node.desc, 176, '8px "Fusion Pixel 8"');
     const costEl = $("detail-cost");
     costEl.classList.add("fit-text", "keep-gap");
-    if (locked) {
+    if (planned) {
+      // 旧存档里已经买过的未开放节点：保留、不退款、也不再扣费。
+      fillKeep(costEl, have > 0 ? "已购 · 未开放" : "未开放", 176, '8px "Fusion Pixel 8"');
+      buy.classList.add("hidden");
+      buy.disabled = true;
+    } else if (locked) {
       fillKeep(costEl, "前置未点亮", 176, '8px "Fusion Pixel 8"');
       buy.classList.add("hidden");
+      buy.disabled = true;
     } else if (owned) {
-      fillKeep(costEl, "已点亮", 176, '8px "Fusion Pixel 8"');
+      fillKeep(costEl, path ? "已点亮 · 前置" : "已点亮", 176, '8px "Fusion Pixel 8"');
       buy.classList.add("hidden");
+      buy.disabled = true;
     } else {
-      fillKeep(costEl, `可点亮 · 消耗 ${cost} 仙缘`, 176, '8px "Fusion Pixel 8"');
+      const label = path
+        ? `前置 · 消耗 ${cost} 仙缘（点亮后解锁后续）`
+        : `可点亮 · 消耗 ${cost} 仙缘`;
+      fillKeep(costEl, label, 176, '8px "Fusion Pixel 8"');
       buy.classList.remove("hidden");
       buy.disabled = false;
       buy.textContent = "点亮";
     }
     if (game) game.paintNodeIcon($("detail-icon"), node);
     buy.onclick = () => {
+      if (planned) return;
       const res = game.buy(node.id);
       showDetail(node);
       if (!res.ok) fillKeep($("detail-cost"), res.reason, 176, '8px "Fusion Pixel 8"');
@@ -298,6 +352,8 @@ export function createUI(audio) {
 
   function bind(api) {
     game = api;
+    // 正式模式（无 ?debug=1）：按钮直接隐藏并禁用，浏览器里也不绑可用入口。
+    syncDebugButtons();
     bindTapCompat();
     const video = $("start-video");
     if (video) {
@@ -353,11 +409,13 @@ export function createUI(audio) {
       if (api.G.mode === "battle") api.pause();
     });
     $("btn-speed").addEventListener("click", () => {
+      if (!api.debugAllowed) return;
       audio.unlock();
       api.cycleSpeed();
       syncBattleHud();
     });
     $("btn-debug").addEventListener("click", () => {
+      if (!api.debugAllowed) return;
       audio.unlock();
       api.toggleDebug();
       syncBattleHud();
@@ -407,6 +465,13 @@ export function createUI(audio) {
       const video = $("start-video");
       if (video) video.pause();
       renderLevels();
+      // 选关页顶部现有说明文案：旧档回档后首次展示在这里提示一次（SV-05）。
+      const lead = document.querySelector("#screen-levels .lead");
+      if (lead) {
+        if (levelsLeadDefault === null) levelsLeadDefault = lead.textContent;
+        lead.textContent = levelsLeadDefault;
+        showTreeResetNotice(lead);
+      }
       $("screen-levels").classList.remove("hidden");
       $("loading").classList.add("hidden");
     },
@@ -417,6 +482,13 @@ export function createUI(audio) {
       const video = $("start-video");
       if (video) video.pause();
       refreshDock();
+      // 神通树左下角现有提示行：若还没在选关页展示过回档提示，则在这里提示一次（SV-05）。
+      const hint = $("tree-hint");
+      if (hint) {
+        if (treeHintDefault === null) treeHintDefault = hint.textContent;
+        hint.textContent = treeHintDefault;
+        showTreeResetNotice(hint);
+      }
       $("tree-ui").classList.remove("hidden");
     },
     showBattle() {

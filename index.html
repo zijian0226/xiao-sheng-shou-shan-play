@@ -103,7 +103,7 @@
         <button type="button" class="btn" id="detail-buy">点亮</button>
       </aside>
       <aside id="tree-dock">
-        <strong id="dock-name">幽林山道</strong>
+        <strong id="dock-name">花果山山道</strong>
         <span id="dock-note"></span>
         <button type="button" class="btn" id="dock-go">进入战场</button>
       </aside>
@@ -113,8 +113,9 @@
     <div id="battle-hud" class="hidden">
       <button type="button" class="hud-btn" id="btn-pause" aria-label="暂停">暂停</button>
       <div class="hud-tools">
-        <button type="button" class="hud-btn" id="btn-debug">调试</button>
-        <button type="button" class="hud-btn" id="btn-speed">1×</button>
+        <!-- 调试与倍速是调试工具（Q7=A）：默认 hidden，只有 ?debug=1 时由 js/ui.js 去掉 hidden。 -->
+        <button type="button" class="hud-btn hidden" id="btn-debug">调试</button>
+        <button type="button" class="hud-btn hidden" id="btn-speed">1×</button>
       </div>
     </div>
 

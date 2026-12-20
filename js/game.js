@@ -1,5 +1,6 @@
 import {
   KINDS, LEVELS, NODES, NODE_SIZE, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
+  isPlanned,
 } from "./data.js";
 
 const HERO_X = 68;
@@ -14,10 +15,14 @@ const FOO_FRAMES = {
   ebow: { idle: 6, move: 6, attack: 12, hurt: 4, death: 8 },
 };
 
-export function createGame({ images, anims, heroAnims, audio, ui }) {
+export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed = false }) {
   const canvas = document.getElementById("view");
   const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = false;
+
+  // E5-S04 / Q7=A 发布门禁：只有 ?debug=1 才放开调试与倍速。
+  // 正式模式（默认）下 G.debug 恒为 false、G.speed 恒为 1，free 购买与画布热区都不生效。
+  const ALLOW_DEBUG = !!debugAllowed;
 
   const G = {
     mode: "levels",
@@ -53,11 +58,33 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
-  function living(pred) {
-    return G.entities.filter((e) => e.hp > 0 && pred(e));
+
+  // E5-S01：敌人/友军列表改用可复用的缓冲，不再每次 filter 都新建数组
+  // （updateEnemy 每敌每帧要 friends()，旧写法是 O(n²) 级分配）。
+  // entitySeq 在任何增删实体、任何单位死亡时 +1，缓存随之失效，
+  // 所以拿到的列表与「当场重新 filter 一遍」结果完全一致。列表是共享缓冲：
+  // 调用方只读、不要保存引用跨帧使用；也不要一边遍历一边再调 enemies()/friends()。
+  let entitySeq = 0;
+  let enemySeq = -1;
+  let friendSeq = -1;
+  const enemyList = [];
+  const friendList = [];
+
+  function bumpEntities() { entitySeq += 1; }
+
+  function refillTeam(list, team) {
+    list.length = 0;
+    for (const e of G.entities) if (e.hp > 0 && e.team === team) list.push(e);
+    return list;
   }
-  function enemies() { return living((e) => e.team === "enemy"); }
-  function friends() { return living((e) => e.team === "ally"); }
+  function enemies() {
+    if (enemySeq !== entitySeq) { refillTeam(enemyList, "enemy"); enemySeq = entitySeq; }
+    return enemyList;
+  }
+  function friends() {
+    if (friendSeq !== entitySeq) { refillTeam(friendList, "ally"); friendSeq = entitySeq; }
+    return friendList;
+  }
   function nearest(from, list, limit = Infinity) {
     let best = null;
     let bestD = limit;
@@ -169,6 +196,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   function killHero() {
     if (!G.hero || G.hero.clip === "death") return;
     G.hero.hp = 0;
+    bumpEntities();
     G.ended = true;
     G.downT = heroAnims.death.total / 1000;
     playClip(G.hero, "death");
@@ -188,7 +216,13 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.imageSmoothingEnabled = false;
   }
 
-  function viewCrop() {
+  // E5-S01：viewCrop() 每次都要 canvas.getBoundingClientRect()（一次布局读取）。
+  // 旧写法在 updateEnemy 里每敌每帧调 playBand() → 90 敌 ≈ 90 次/帧，属于 layout thrash。
+  // 现在帧级缓存：每帧最多量一次，帧内复用；窗口尺寸/方向/全屏/滚动变化时立刻失效。
+  let frameCrop = null;
+  let frameBand = null;
+
+  function measureViewCrop() {
     const rect = canvas.getBoundingClientRect();
     const vv = window.visualViewport;
     const vh = vv && vv.height ? vv.height : window.innerHeight;
@@ -202,11 +236,32 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     };
   }
 
+  function viewCrop() {
+    if (!frameCrop) frameCrop = measureViewCrop();
+    return frameCrop;
+  }
+
   function playBand() {
+    if (frameBand) return frameBand;
     const crop = viewCrop();
     const top = Math.max(40, Math.ceil(crop.top + 36));
     const bottom = Math.min(VH - 22, Math.floor(VH - crop.bottom - 16));
-    return { top, bottom: Math.max(top + 24, bottom) };
+    frameBand = { top, bottom: Math.max(top + 24, bottom) };
+    return frameBand;
+  }
+
+  function invalidateView() {
+    frameCrop = null;
+    frameBand = null;
+  }
+
+  window.addEventListener("resize", invalidateView);
+  window.addEventListener("orientationchange", invalidateView);
+  document.addEventListener("scroll", invalidateView, true);
+  document.addEventListener("fullscreenchange", invalidateView);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", invalidateView);
+    window.visualViewport.addEventListener("scroll", invalidateView);
   }
 
   function drawMap() {
@@ -241,6 +296,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
         G.entities.push(makeUnit("monkey", x, y, { team: "ally", slot: { x, y }, facing: "right" }));
       }
     }
+    bumpEntities();
   }
 
   function spawnEnemy(kind, x, y) {
@@ -262,6 +318,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       G.boss = e;
     }
     G.entities.push(e);
+    bumpEntities();
   }
 
   function pickKind() {
@@ -276,6 +333,40 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     }
     return "skeleton";
   }
+
+  // E5-S03：击杀不再每次写 localStorage（旧 onKill 每杀一只 persist() 一次，
+  // 高密度波次里是「每帧若干次同步写盘」）。改成脏标记 + 墙上时钟每 ≥1s 落一次，
+  // 结算 / 暂停 / 退回 / 切后台 / 关页面前强制 flush。
+  // 取舍：进程被强杀或崩溃时最多丢 ≤1s 的击杀仙缘增量；购买（tryBuy）、通关、结算都即时写盘，不丢。
+  const SAVE_FLUSH_SEC = 1;
+  let saveDirty = false;
+  let saveAcc = 0;
+
+  function markSaveDirty() { saveDirty = true; }
+
+  // force=true 表示「不管有没有脏数据都写一次」（进入关卡、结算这类状态切换）。
+  function flushSave(force) {
+    if (!saveDirty && !force) return false;
+    saveDirty = false;
+    saveAcc = 0;
+    persist();
+    return true;
+  }
+
+  // tickSave 收的是「真实墙钟间隔」（未 clamp、未乘倍速的帧间隔）：
+  // 低帧率（如 10fps）下也按实际经过的秒数累计，保证「最多丢 ≤1s」在慢机上同样成立（DEF-S1-02）。
+  function tickSave(wall) {
+    if (!saveDirty) { saveAcc = 0; return; }
+    saveAcc += wall;
+    if (saveAcc >= SAVE_FLUSH_SEC) flushSave(false);
+  }
+
+  const flushOnExit = () => { flushSave(false); };
+  window.addEventListener("pagehide", flushOnExit);
+  window.addEventListener("beforeunload", flushOnExit);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushSave(false);
+  });
 
   function startLevel(id) {
     const level = LEVELS.find((l) => l.id === id) || LEVELS[0];
@@ -298,7 +389,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     G.cd = { sweep: 1.2, eye: 2, root: 2.4, clone: 3, cloud: 2, giant: 4 };
     G.bg = bgs[level.id];
     save.last = level.id;
-    persist();
+    flushSave(true);
     deploy();
     for (let i = 0; i < 10; i++) spawnEnemy(pickKind(), 130 + Math.random() * 70);
     for (let i = 0; i < 26; i++) spawnEnemy(pickKind(), 220 + Math.random() * 250);
@@ -341,6 +432,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     else if (!opt.quiet) audio.play(e.boss ? "punch2" : "hit1", 0.16);
     if (e.hp <= 0) {
       e.hp = 0;
+      bumpEntities();
       burst(e.x, e.y, e.team === "enemy" ? "#f6d48a" : "#ffb0b0", e.boss ? 14 : 5);
       if (e.team === "enemy") onKill(e);
       if (e.hero) killHero();
@@ -357,7 +449,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     save.stats.kills += 1;
     const heal = mods().regen;
     if (heal && G.hero && G.hero.hp > 0) G.hero.hp = Math.min(G.hero.hpMax, G.hero.hp + heal);
-    persist();
+    markSaveDirty();
     audio.play("coin", 0.2);
     if (e.boss && !G.ended) {
       G.ended = true;
@@ -493,6 +585,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       const c = makeUnit("clone", HERO_X + 22, HERO_Y + 10, { team: "ally", clone: true, life: 6.5, facing: "right" });
       c.dmg = h.dmg * 0.6;
       G.entities.push(c);
+      bumpEntities();
       burst(c.x, c.y, "#9ad7ff", 8);
       audio.play("cloth", 0.35);
       beginCast(h);
@@ -522,7 +615,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     if (e.hero) return;
     if (e.clone) {
       e.life -= dt;
-      if (e.life <= 0) { e.hp = 0; return; }
+      if (e.life <= 0) { e.hp = 0; bumpEntities(); return; }
       advanceClip(e, dt);
       e.cd -= dt;
       e.anim += dt;
@@ -651,8 +744,14 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     G.shots = G.shots.filter((p) => p.life > 0 && p.x > -20 && p.x < VW + 30 && p.y > -30 && p.y < VH + 30);
   }
 
+  // E5-S01：复用同一块缓冲做「可分离单位」列表，避免每帧一次 filter 分配。
+  const separateList = [];
+  const drawOrderList = [];
+
   function separate() {
-    const list = G.entities.filter((e) => e.hp > 0 && !e.hold && !e.hero);
+    separateList.length = 0;
+    for (const e of G.entities) if (e.hp > 0 && !e.hold && !e.hero) separateList.push(e);
+    const list = separateList;
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i];
@@ -683,7 +782,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       save.cleared[G.level.id] = true;
       save.stats.clears += 1;
     }
-    persist();
+    // 结算一定落盘：把 pending 的击杀增量连同通关奖励一起写掉。
+    flushSave(true);
     ui.showResult({
       win, reason, bonus,
       kills: G.kills,
@@ -713,7 +813,8 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     G.blight += dt * G.level.blight;
     if (G.hero && G.hero.hp > 0) {
       const n = Math.floor(G.blight);
-      const dps = n * 0.42 * (1 - m.resist);
+      // 每关可调的妖气伤害系数（E2-S07）：缺省回退 0.42 保留旧行为。
+      const dps = n * (G.level.blightDmg ?? 0.42) * (1 - m.resist);
       if (dps > 0) G.hero.hp -= dps * dt;
       if (G.hero.hp <= 0) killHero();
     }
@@ -747,6 +848,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     }
     separate();
     G.entities = G.entities.filter((e) => e.hero || e.hp > 0);
+    bumpEntities();
     G.marks.forEach((mk) => { mk.life -= dt; });
     G.marks = G.marks.filter((mk) => mk.life > 0);
     G.sparks.forEach((s) => {
@@ -913,7 +1015,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 1);
   }
 
+  // 画布内的倍速/调试按钮（E5-S04：正式模式既不绘制也不响应热区）。
+  // 现在实际入口是 DOM 按钮（#btn-speed / #btn-debug），这里只在调试模式下保留兼容绘制。
   function drawBattleTools() {
+    if (!ALLOW_DEBUG) return;
     ctx.save();
     drawPixelButton(SPEED_BTN, `${G.speed || 1}×`, (G.speed || 1) !== 1);
     // 调试打开时只高亮按钮，不在画面上写说明。
@@ -923,6 +1028,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   function cycleSpeed() {
+    if (!ALLOW_DEBUG) return;
     if (G.mode !== "battle") return;
     const order = [1, 2, 3];
     const i = order.indexOf(G.speed || 1);
@@ -932,6 +1038,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   function toggleDebug() {
+    if (!ALLOW_DEBUG) return;
     if (G.mode !== "battle") return;
     G.debug = !G.debug;
     audio.play("click", 0.25);
@@ -939,6 +1046,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
   }
 
   function handleBattleTool(p) {
+    if (!ALLOW_DEBUG) return false;
     if (G.mode !== "battle") return false;
     if (hitBox(p, SPEED_BTN)) {
       cycleSpeed();
@@ -1090,6 +1198,27 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     icon(node.icon, x + 4, y + 4, g);
   }
 
+  // 未开放节点（E1-S06 / Q3=C）的「置灰 + 角标」画法，树画布和详情小图标共用一份。
+  // 返回 true 表示这个节点已经画完，调用方不用再画正常图标或前置问号。
+  // 注意：drawNodeFace 用传进来的 g 画，所以这里可以放到任何 2D 上下文上（树 / 详情图标）。
+  function drawPlannedFace(g, node, ox, oy) {
+    if (!isPlanned(node)) return false;
+    g.save();
+    g.globalAlpha = 0.28;
+    drawNodeFace(g, node, ox, oy);
+    g.restore();
+    const bx = ox + NODE_SIZE - 9;
+    const by = oy + NODE_SIZE - 9;
+    g.fillStyle = "#08090c";
+    g.fillRect(bx, by, 9, 9);
+    g.fillStyle = "#6d6d6d";
+    g.font = FONT8;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("未", bx + 4.5, by + 4);
+    return true;
+  }
+
   function throughNode(x1, y1, x2, y2, skip) {
     let n = 0;
     for (const node of NODES) {
@@ -1122,6 +1251,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     ctx.translate(Math.round(G.panX), Math.round(G.panY));
     ctx.lineWidth = 1;
     for (const node of NODES) {
+      const planned = isPlanned(node);
       for (const pid of node.requires || []) {
         const parent = NODES.find((n) => n.id === pid);
         if (!parent) continue;
@@ -1130,24 +1260,32 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
         }
-        ctx.strokeStyle = rank(node.id) > 0 ? "#e6c15a" : "#4a3b24";
+        const on = rank(node.id) > 0;
+        // 未开放节点的连线压暗，和已开放但未点亮的连路线分开看。
+        ctx.strokeStyle = planned ? (on ? "#4c4634" : "#231f15") : on ? "#e6c15a" : "#4a3b24";
         ctx.stroke();
       }
     }
     for (const node of NODES) {
+      const planned = isPlanned(node);
       const owned = rank(node.id) >= maxRank(node);
       const partial = rank(node.id) > 0 && !owned;
-      const ready = prereqMet(node) && !owned;
-      ctx.fillStyle = owned || partial ? "#102033" : ready ? "#12141c" : "#0b0c10";
+      const ready = !planned && prereqMet(node) && !owned;
+      ctx.fillStyle = planned ? "#08090c" : owned || partial ? "#102033" : ready ? "#12141c" : "#0b0c10";
       ctx.fillRect(node.x, node.y, NODE_SIZE, NODE_SIZE);
-      if (!prereqMet(node) && rank(node.id) <= 0) {
+      if (planned) {
+        // 未开放（Q3=C）：图标压暗 + 灰色「未」角标，和「前置未满足」的问号区分开。
+        drawPlannedFace(ctx, node, node.x, node.y);
+      } else if (!prereqMet(node) && rank(node.id) <= 0) {
         ctx.fillStyle = "#666";
         ctx.font = FONT8;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("?", node.x + NODE_SIZE / 2, node.y + NODE_SIZE / 2 + 1);
       } else drawNodeFace(ctx, node);
-      ctx.strokeStyle = G.selected === node.id ? "#ffffff" : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
+      ctx.strokeStyle = G.selected === node.id ? "#ffffff"
+        : planned ? (owned || partial ? "#46525e" : "#2e3034")
+          : owned || partial ? "#7ee0ff" : ready ? "#e6c15a" : "#2c2c2c";
       // 描边画在 24px 格子外侧，不盖住图标自己的像素。
       ctx.strokeRect(node.x - 0.5, node.y - 0.5, NODE_SIZE + 1, NODE_SIZE + 1);
       if ((node.max || 1) > 1 && rank(node.id) > 0) {
@@ -1157,7 +1295,7 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     }
     ctx.restore();
     // 调试时只把余额显示成无限。save.xian 仍是真实数字，关闭调试后照常扣费。
-    const label = G.debug ? "无限仙缘" : `${save.xian} 仙缘`;
+    const label = ALLOW_DEBUG && G.debug ? "无限仙缘" : `${save.xian} 仙缘`;
     ctx.font = FONT12;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1186,7 +1324,10 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    const list = G.entities.filter((e) => e.hp > 0 || e.hero).slice().sort((a, b) => a.y - b.y);
+    // E5-S01：阴影层/绘制层共用的绘制顺序表改成复用缓冲（原来每帧 filter+slice+sort 两次分配）。
+    drawOrderList.length = 0;
+    for (const e of G.entities) if (e.hp > 0 || e.hero) drawOrderList.push(e);
+    const list = drawOrderList.sort((a, b) => a.y - b.y);
     for (const e of list) {
       ctx.fillStyle = "rgba(0,0,0,0.45)";
       ctx.beginPath();
@@ -1328,12 +1469,21 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   let last = 0;
   function frame(ts) {
-    const wall = Math.min(0.034, last ? (ts - last) / 1000 : 0.016);
+    // raw：rAF 时间戳的真实间隔（秒）；wall：模拟步长，钳到 ≤0.034s 防跳帧。
+    const raw = last ? (ts - last) / 1000 : 0.016;
+    const wall = Math.min(0.034, raw > 0 ? raw : 0.016);
+    const real = raw > 0 ? raw : 0.016;
     last = ts;
+    // 每帧开头放掉 viewCrop/playBand 缓存：一帧最多量一次布局（E5-S01）。
+    invalidateView();
     if (G.mode === "tree") G.time += wall;
-    const dt = G.mode === "battle" ? wall * (G.speed || 1) : wall;
+    // 正式模式恒按 1× 走；只有 ?debug=1 时 G.speed 才生效（E5-S04）。
+    const speed = ALLOW_DEBUG ? (G.speed || 1) : 1;
+    const dt = G.mode === "battle" ? wall * speed : wall;
     update(dt);
     draw();
+    // 落盘节流用真实墙上时钟，不受 dt 钳制与倍速影响（E5-S03 / DEF-S1-02）。
+    tickSave(real);
     requestAnimationFrame(frame);
   }
 
@@ -1349,14 +1499,22 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
     G.treeReturn = from || (G.mode === "start" ? "start" : "levels");
     G.mode = "tree";
     G.panX = 0;
-    G.panY = 0;
+    // 单根树从下往上（E-008 / 方案 §7）：根 sweep 在 y=316（底部居中），默认 panY=0 时在 270 屏外。
+    // 初始下移 110 让根部入屏（可视 y≈110–380），向上拖可看顶部树冠。
+    G.panY = -110;
     ui.showTree();
     const node = NODES.find((n) => n.id === G.selected) || NODES[1];
     ui.showDetail(node);
   }
 
   function buy(id) {
-    const res = tryBuy(id, { free: !!G.debug });
+    // free 只在调试模式生效，而且 tryBuy 对未开放节点仍然一律拒绝。
+    const res = tryBuy(id, { free: ALLOW_DEBUG && !!G.debug });
+    if (res.ok) {
+      // tryBuy 已经 persist 过（含 pending 的击杀仙缘），清掉脏标记免得再写一次。
+      saveDirty = false;
+      saveAcc = 0;
+    }
     audio.play(res.ok ? "ui" : "ui2", 0.4);
     const node = NODES.find((n) => n.id === id);
     if (node) ui.showDetail(node);
@@ -1365,14 +1523,19 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
 
   return {
     boot, startLevel, openTree, buy, cycleSpeed, toggleDebug, G,
+    // 给 ui.js 判断要不要显示调试/倍速按钮（E5-S04）。
+    debugAllowed: ALLOW_DEBUG,
     paintNodeIcon(canvasEl, node) {
       const g = canvasEl.getContext("2d");
       g.imageSmoothingEnabled = false;
       g.clearRect(0, 0, canvasEl.width, canvasEl.height);
-      g.fillStyle = "#12141c";
+      const planned = isPlanned(node);
+      g.fillStyle = planned ? "#08090c" : "#12141c";
       g.fillRect(0, 0, NODE_SIZE, NODE_SIZE);
-      const locked = !prereqMet(node) && rank(node.id) <= 0;
-      if (locked) {
+      const locked = !planned && !prereqMet(node) && rank(node.id) <= 0;
+      if (drawPlannedFace(g, node, 0, 0)) {
+        // 未开放：图标压暗 + 右下角灰色「未」
+      } else if (locked) {
         g.fillStyle = "#888";
         g.font = FONT8;
         g.textAlign = "center";
@@ -1380,13 +1543,18 @@ export function createGame({ images, anims, heroAnims, audio, ui }) {
         g.fillText("?", NODE_SIZE / 2, NODE_SIZE / 2 + 1);
       } else drawNodeFace(g, node, 0, 0);
     },
-    toLevels() { G.mode = "levels"; ui.showLevels(); },
-    toStart() { G.mode = "start"; ui.showStart(); },
+    toLevels() { flushSave(false); G.mode = "levels"; ui.showLevels(); },
+    toStart() { flushSave(false); G.mode = "start"; ui.showStart(); },
     resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
     // 调试入口。enabled 为真时按钮高亮，点神通不扣仙缘；不改存档里的仙缘数字。
     debugEntry() {
-      return { enabled: !!G.debug, speed: G.speed || 1 };
+      return { enabled: ALLOW_DEBUG && !!G.debug, speed: ALLOW_DEBUG ? (G.speed || 1) : 1 };
     },
-    pause() { if (G.mode === "battle") { G.mode = "paused"; ui.showPause(); } },
+    pause() {
+      if (G.mode !== "battle") return;
+      flushSave(false);
+      G.mode = "paused";
+      ui.showPause();
+    },
   };
 }
