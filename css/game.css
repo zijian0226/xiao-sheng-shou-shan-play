@@ -51,8 +51,9 @@ html, body {
   margin: 0;
   width: 100%;
   height: 100%;
-  min-height: 100%;
-  min-height: -webkit-fill-available;
+  /* 不要加 min-height:-webkit-fill-available：iOS Safari 带底栏时它取整屏高度（如 390），
+     而 100% 取可视高度（如 336），页面会在底栏后面多画约 54px 的底色，看起来像一条宽黑条。
+     height:100% 已等于当前可视高度；iPhone 主屏幕全屏时它也等于整屏 390。 */
   background: #05060a;
   color: var(--ink);
   font-family: var(--px8), var(--px12), monospace;
@@ -156,7 +157,8 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 50% 18%;
+  /* Y 锚定顶部：可视高度偏矮（带浏览器底栏、宽屏）时也不会裁到四大天王的头冠，只从底部裁云海 */
+  object-position: 50% 0%;
   pointer-events: none;
 }
 .start-fade {
