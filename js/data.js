@@ -210,7 +210,8 @@ export const KINDS = {
   boss: { sheet: "boss", sprite: "boss", hp: 260, dmg: 8, range: 18, cd: 0.85, speed: 16, r: 14, xian: 18, boss: true, name: "妖王" },
   monkey: { sheet: "ally", sprite: "monkey24", hp: 32, dmg: 5, range: 13, cd: 0.62, speed: 34, r: 7, name: "近战毫毛分身" },
   archer: { sheet: "ally", sprite: "archer24", hp: 18, dmg: 4, range: 210, cd: 0.72, speed: 0, r: 6, ranged: true, shot: "arrow", name: "远程毫毛分身" },
-  hero: { sheet: "hero", sprite: "xiaosheng", hp: 86, dmg: 10, range: 150, cd: 0.32, speed: 0, r: 8, name: "小圣" },
+  // S3-T1（v0.8.1 热修）：hero.range 150 是死字段（无任何消费方；普攻射程由弹道 life×speed 决定，PRD 无射程限制），已删除。
+  hero: { sheet: "hero", sprite: "xiaosheng", hp: 86, dmg: 10, cd: 0.32, speed: 0, r: 8, name: "小圣" },
   clone: { sheet: "hero", sprite: "xiaosheng", hp: 24, dmg: 5, range: 130, cd: 0.4, speed: 0, r: 7, name: "分身" },
 };
 

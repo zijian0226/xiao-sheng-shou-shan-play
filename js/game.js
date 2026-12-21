@@ -251,7 +251,6 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       clipMs: 0,
       clipDone: false,
       hitSent: false,
-      aimAng: 0,
     };
   }
 
@@ -264,10 +263,22 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     e.hitSent = name !== "attack";
   }
 
+  // S3-T1（v0.8.1 热修）：普攻弹道按「出手瞬间」的当前瞄准点重算方向与射程。
+  // 旧实现用 355ms 前起手时的 e.aimAng，且 life 固定 0.55（175 × 0.55 ≈ 96 逻辑像素的隐性射程），
+  // 目标移动/死亡后会朝旧方向打空，远处敌人瞄准了也打不到（PRD v2.0 §「操作与瞄准」没有射程限制）。
+  // life 上限 BOLT_LIFE_MAX = 2.6s：小圣 (68,136) 到屏幕最远角 (480,0)/(480,270) ≈ 434px ÷ 175 ≈ 2.48s + 余量，
+  // 保证屏幕内任何瞄准点都打得到；越界弹道由 updateShots 的屏幕边界裁掉，长 life 不增加成本。
+  const BOLT_SPEED = 175;
+  const BOLT_LIFE_MIN = 0.55;
+  const BOLT_LIFE_MAX = 2.6;
   function releaseBolt(e) {
     const m = mods();
     const color = m.form === 0 ? "#e7c07a" : "#ffe56a";
-    shoot(e, e.aimAng, { speed: 175, dmg: dealt(e), color, r: 2, life: 0.55, pierce: m.pierce || 0 });
+    const aim = aimPoint();
+    const ang = Math.atan2(aim.y - e.y, aim.x - e.x);
+    const d = Math.hypot(aim.x - e.x, aim.y - e.y);
+    const life = Math.min(BOLT_LIFE_MAX, Math.max(BOLT_LIFE_MIN, d / BOLT_SPEED + 0.2));
+    shoot(e, ang, { speed: BOLT_SPEED, dmg: dealt(e), color, r: 2, life, pierce: m.pierce || 0 });
   }
 
   function frameIndex(clip, ms) {
@@ -375,6 +386,17 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   function invalidateView() {
     frameCrop = null;
     frameBand = null;
+  }
+
+  // S3-T1 补遗（v0.8.1）：神通树默认视图的「底部安全带」= 画布被 cover 裁掉的下沿高度。
+  // 默认 panY=-110 时根节点 sweep（世界 y 316..340）下沿在 230-crop.bottom，
+  // 余额框（高 22、距底 12）上沿在 236-crop.bottom → 两者恒定相距 6 逻辑像素，
+  // 视口再矮（如 844×390 裁掉约 24px）也不会被余额框压住；panY 状态仍保持 -110 不变。
+  function treeShiftY() {
+    return viewCrop().bottom;
+  }
+  function treePanY() {
+    return G.panY - treeShiftY();
   }
 
   window.addEventListener("resize", invalidateView);
@@ -554,6 +576,9 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     G.bossOut = false;
     G.ended = false;
     G.shake = 0;
+    // S3-T1（v0.8.1 热修）：离开/重开战斗时瞄准回落（pointerIn=false → 自动锁最近敌人）
+    G.pointerIn = false;
+    castMissReset();
     // E2-S05：开局初始冷却来自 TUNING.skill.*.initCd（原裸数表，值未改）；新增技能必须在这里和 TUNING 同时加键。
     G.cd = {
       sweep: TUNING.skill.sweep.initCd,
@@ -690,6 +715,16 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     G.marks.push({ x, y, r, color, life, max: life });
   }
 
+  // S3-T1（v0.8.1 热修）：自动施放空放治理——施放前 / 延迟落点执行时都要确认命中集合非空。
+  // 空放时取消本次施放并返还冷却（恢复为 0 = 就绪），不播空特效/音效；
+  // castMiss 记一个按 G.time 的小防重入窗口（不按冷却），防止「触发条件成立但落点/判定范围为空」时
+  // 每帧重复排队、冷却抖动。冷却 / 倍率 / 范围 / 自动释放优先级全部沿用 TUNING.skill，不改数值。
+  const CAST_MISS_LOCK = 0.5;
+  const castMiss = { giant: -1, root: -1, eye: -1, sweep: -1 };
+  function castMissReset() {
+    for (const k of Object.keys(castMiss)) castMiss[k] = -1;
+  }
+
   function autoCast() {
     const h = G.hero;
     if (!h || h.hp <= 0 || h.clip === "death") return;
@@ -699,12 +734,18 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     const aim = aimPoint();
     const ang = Math.atan2(aim.y - h.y, aim.x - h.x);
     const near = enemies().filter((e) => dist(e, h) < sk.giant.near);
-    if (rank("giant") && G.cd.giant <= 0
+    if (rank("giant") && G.cd.giant <= 0 && G.time >= castMiss.giant
       && (near.length >= sk.giant.minNear || (G.boss && G.boss.hp > 0 && dist(G.boss, h) < sk.giant.bossRange))) {
       G.cd.giant = sk.giant.cd;
-      mark(h.x, h.y, 72, "#ffb020", 0.32);
-        G.queue.push({ t: 0.24, run() {
-        for (const e of enemies()) if (dist(e, h) < sk.giant.radius) damage(e, dealt(h) * sk.giant.dmgMul, { kb: sk.giant.kb, from: h });
+      G.queue.push({ t: 0.24, run() {
+        const targets = enemies().filter((e) => dist(e, h) < sk.giant.radius);
+        if (!targets.length) {
+          G.cd.giant = 0;
+          castMiss.giant = G.time + CAST_MISS_LOCK;
+          return;
+        }
+        mark(h.x, h.y, 72, "#ffb020", 0.32);
+        for (const e of targets) damage(e, dealt(h) * sk.giant.dmgMul, { kb: sk.giant.kb, from: h });
         G.shake = 6;
         audio.play("punch2", 0.5);
         burst(h.x, h.y, "#ffd060", 16);
@@ -712,43 +753,62 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       beginCast(h);
       return;
     }
-    if (rank("root") && G.cd.root <= 0 && near.length >= sk.root.minNear) {
+    if (rank("root") && G.cd.root <= 0 && G.time >= castMiss.root && near.length >= sk.root.minNear) {
       G.cd.root = sk.root.cd;
-      const x = clamp(aim.x, HERO_X + 22, VW - 16);
-      const y = clamp(aim.y, 16, VH - 16);
-      mark(x, y, 34, "#7ef6ff", 0.34);
       G.queue.push({ t: 0.26, run() {
-        for (const e of enemies()) if (dist(e, { x, y }) < sk.root.radius) damage(e, dealt(h) * sk.root.dmgMul, { root: m.rootDur, quiet: true });
+        // 延迟落点：执行时按当前瞄准点重取落点（指针移动 / 原目标已死就不再打旧点）
+        const a = aimPoint();
+        const x = clamp(a.x, HERO_X + 22, VW - 16);
+        const y = clamp(a.y, 16, VH - 16);
+        const targets = enemies().filter((e) => dist(e, { x, y }) < sk.root.radius);
+        if (!targets.length) {
+          G.cd.root = 0;
+          castMiss.root = G.time + CAST_MISS_LOCK;
+          return;
+        }
+        mark(x, y, 34, "#7ef6ff", 0.34);
+        for (const e of targets) damage(e, dealt(h) * sk.root.dmgMul, { root: m.rootDur, quiet: true });
         audio.play("click", 0.35);
       } });
       beginCast(h);
       return;
     }
-    if (rank("eye") && G.cd.eye <= 0) {
-      G.cd.eye = sk.eye.cd;
-      shoot(h, ang, { speed: sk.eye.speed, dmg: dealt(h) * sk.eye.dmgMul, pierce: sk.eye.pierce, burn: sk.eye.burnMul * m.burn, color: "#ffcf4a", r: 3, life: sk.eye.life });
-      audio.blip(680, 0.08, "square", 0.03);
-      beginCast(h);
-      return;
+    if (rank("eye") && G.cd.eye <= 0 && G.time >= castMiss.eye) {
+      if (!enemies().length) {
+        castMiss.eye = G.time + CAST_MISS_LOCK;
+      } else {
+        // 发射瞬间按当前瞄准点重算角度（不再沿用 autoCast 开头的旧角度）
+        const shotAim = aimPoint();
+        const shotAng = Math.atan2(shotAim.y - h.y, shotAim.x - h.x);
+        G.cd.eye = sk.eye.cd;
+        shoot(h, shotAng, { speed: sk.eye.speed, dmg: dealt(h) * sk.eye.dmgMul, pierce: sk.eye.pierce, burn: sk.eye.burnMul * m.burn, color: "#ffcf4a", r: 3, life: sk.eye.life });
+        audio.blip(680, 0.08, "square", 0.03);
+        beginCast(h);
+        return;
+      }
     }
-    if (rank("sweep") && G.cd.sweep <= 0 && enemies().some((e) => dist(e, h) < sk.sweep.near)) {
-      G.cd.sweep = sk.sweep.cd;
-      const cx = h.x + Math.cos(ang) * 26;
-      const cy = h.y + Math.sin(ang) * 14;
-      mark(cx, cy, 28, "#9af6ff", 0.22);
-      let hits = 0;
+    if (rank("sweep") && G.cd.sweep <= 0 && G.time >= castMiss.sweep) {
+      // 先按当前瞄准方向找扇形内的目标；找不到就不进入冷却（空放不扣 CD）
+      const targets = [];
       for (const e of enemies()) {
         if (dist(e, h) > sk.sweep.range) continue;
         let diff = Math.atan2(e.y - h.y, e.x - h.x) - ang;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (Math.abs(diff) > sk.sweep.arc) continue;
-        damage(e, dealt(h) * sk.sweep.dmgMul, { kb: sk.sweep.kb, from: h });
-        hits += 1;
+        targets.push(e);
       }
-      if (hits) audio.play("slice", 0.35);
-      beginCast(h);
-      return;
+      if (targets.length) {
+        G.cd.sweep = sk.sweep.cd;
+        const cx = h.x + Math.cos(ang) * 26;
+        const cy = h.y + Math.sin(ang) * 14;
+        mark(cx, cy, 28, "#9af6ff", 0.22);
+        for (const e of targets) damage(e, dealt(h) * sk.sweep.dmgMul, { kb: sk.sweep.kb, from: h });
+        audio.play("slice", 0.35);
+        beginCast(h);
+        return;
+      }
+      castMiss.sweep = G.time + CAST_MISS_LOCK;
     }
     if (m.cloudHits >= sk.cloud.minHits && G.cd.cloud <= 0) {
       const picks = enemies().slice().sort((a, b) => dist(a, h) - dist(b, h)).slice(0, m.cloudHits);
@@ -788,8 +848,6 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     // 校准 v2 M2（2026-12-21）：heroAttack 只被 attack/death 拦住，cast 不再吞掉普攻节拍
     if (h.clip === "attack" || h.clip === "death") return;
     if (h.cd > 0) return;
-    const aim = aimPoint();
-    h.aimAng = Math.atan2(aim.y - h.y, aim.x - h.x);
     h.facing = "right";
     h.cd = Math.max(heroAnims.attack.total / 1000, h.atkCd / mods().aspd);
     playClip(h, "attack");
@@ -1397,7 +1455,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.fillStyle = "#07080d";
     ctx.fillRect(0, 0, VW, VH);
     ctx.save();
-    ctx.translate(Math.round(G.panX), Math.round(G.panY));
+    ctx.translate(Math.round(G.panX), Math.round(treePanY()));
     ctx.scale(G.treeZoom, G.treeZoom);
     // 线宽按缩放反比，屏幕上的描边粗细始终约等于 1 个逻辑像素（与缩放前一致）。
     ctx.lineWidth = 1 / G.treeZoom;
@@ -1462,19 +1520,24 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     }
     ctx.restore();
     // 调试时只把余额显示成无限。save.xian 仍是真实数字，关闭调试后照常扣费。
+    // S3-T1（v0.8.1 热修）：余额框按 measureText 实宽 + 左右内边距定宽、行高定高、垂直居中；
+    // 旧实现用 label.length*10 估宽 + 固定 16 高 + textBaseline=top，真机缩放 / 中文像素字下文字会溢出框外。
     const label = ALLOW_DEBUG && G.debug ? "无限仙缘" : `${save.xian} 仙缘`;
     ctx.font = FONT12;
     ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    const w = Math.max(72, label.length * 10);
-    const x = Math.round((VW - w) / 2);
-    const labelY = Math.round(VH - 20 - viewCrop().bottom);
+    ctx.textBaseline = "middle";
+    const textW = ctx.measureText(label).width;
+    const boxPadX = 12;
+    const boxH = 22;
+    const boxW = Math.max(88, Math.ceil(textW + boxPadX * 2));
+    const x = Math.round((VW - boxW) / 2);
+    const labelY = Math.round(VH - 12 - boxH - viewCrop().bottom);
     ctx.fillStyle = "#0c0c0c";
-    ctx.fillRect(x, labelY, w, 16);
+    ctx.fillRect(x, labelY, boxW, boxH);
     ctx.strokeStyle = "#e6c15a";
-    ctx.strokeRect(x + 0.5, labelY + 0.5, w - 1, 15);
+    ctx.strokeRect(x + 0.5, labelY + 0.5, boxW - 1, boxH - 1);
     ctx.fillStyle = "#f0c14a";
-    ctx.fillText(label, VW / 2, labelY + 3);
+    ctx.fillText(label, VW / 2, labelY + boxH / 2);
   }
 
   function drawBattle() {
@@ -1523,19 +1586,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       ctx.fillStyle = p.color;
       ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 2);
     }
-    if (G.hero && G.hero.hp > 0) {
-      const focus = nearest(G.hero, enemies(), 200);
-      const aim = aimPoint();
-      const cx = focus ? focus.x : aim.x;
-      const cy = focus ? focus.y - 4 : aim.y;
-      ctx.beginPath();
-      ctx.arc(cx, cy, focus ? 12 : 8, 0, Math.PI * 2);
-      ctx.strokeStyle = "#7ef6ff";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 2]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    // S3-T1（v0.8.1 热修）：删除攻击时敌人身上的蓝色虚线圈（focus = nearest(..., 200) 的 #7ef6ff 圈，
+    // 用户明确不需要）；技能落点预告 mark()（G.marks 的虚线圈）按 PRD 口径保留，画在 drawBattle 开头。
     ctx.restore();
     drawHud();
   }
@@ -1579,10 +1631,12 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     const z = G.treeZoom;
     const keep = 72;
     G.panX = clamp(G.panX, keep - TREE_BOUNDS.x1 * z, VW - keep - TREE_BOUNDS.x0 * z);
-    G.panY = clamp(G.panY, keep - TREE_BOUNDS.y1 * z, VH - keep - TREE_BOUNDS.y0 * z);
+    // 纵向按「实际可视偏移」（treePanY）夹紧，保证底部安全带不会把树推出视野判据。
+    const shift = treeShiftY();
+    G.panY = clamp(G.panY - shift, keep - TREE_BOUNDS.y1 * z, VH - keep - TREE_BOUNDS.y0 * z) + shift;
   }
   function treeWorld(p) {
-    return { x: (p.x - G.panX) / G.treeZoom, y: (p.y - G.panY) / G.treeZoom };
+    return { x: (p.x - G.panX) / G.treeZoom, y: (p.y - treePanY()) / G.treeZoom };
   }
   function pinchInfo(ids) {
     const a = pointers.get(ids[0]);
@@ -1664,7 +1718,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       G.treeZoom = zoom;
       // 以双指中点为锚：该中点对应的世界点始终跟着手指中点走。
       G.panX = info.mid.x - pinch.world.x * zoom;
-      G.panY = info.mid.y - pinch.world.y * zoom;
+      G.panY = info.mid.y - pinch.world.y * zoom + treeShiftY();
       clampTreePan();
       ui.followDetail();
       return;
@@ -1713,6 +1767,10 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       G.selected = best.id;
       ui.showDetail(best);
       audio.play("click", 0.3);
+    } else {
+      // S3-T1（v0.8.1 热修）：点空白处收起详情浮窗（只有 wasTap 才走到这里，不与拖拽/捏合/suppressTreeClickUntil 冲突）
+      G.selected = null;
+      ui.hideDetail();
     }
   }
   document.addEventListener("pointerup", (e) => finishTreePointer(e, false), true);
@@ -1732,11 +1790,20 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     const zoom = clamp(G.treeZoom * Math.exp(-e.deltaY * 0.0015), TREE_ZOOM_MIN, TREE_ZOOM_MAX);
     G.treeZoom = zoom;
     G.panX = p.x - world.x * zoom;
-    G.panY = p.y - world.y * zoom;
+    G.panY = p.y - world.y * zoom + treeShiftY();
     clampTreePan();
     ui.followDetail();
   }, { passive: false });
   canvas.addEventListener("pointerleave", () => { G.pointerIn = false; });
+  // S3-T1（v0.8.1 热修）：触屏 / 笔（pointerType !== "mouse"）在 pointerup / pointercancel 后视为离开战场，
+  // G.pointerIn 回落 false → aimPoint() 自动锁定最近敌人（PRD「指针离开战场后自动锁定最近的妖兵」）。
+  // 鼠标保持悬停语义（pointerleave 才回落）；按住不放期间仍以按点为瞄点（允许手动瞄准）。
+  const releasePointerAim = (e) => {
+    if (e && e.pointerType === "mouse") return;
+    G.pointerIn = false;
+  };
+  window.addEventListener("pointerup", releasePointerAim);
+  window.addEventListener("pointercancel", releasePointerAim);
   window.addEventListener("keydown", (e) => {
     // E2-S04：Esc 统一走 togglePause（battle↔paused），其它模式 no-op。
     if (e.key === "Escape") togglePause();
@@ -1792,6 +1859,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     // DEF-S2-QA-03：进入树默认收起详情（selected=null），根节点与底部仙缘条不被遮挡；
     // 玩家点节点后由树点击处理写 G.selected 并 showDetail，动线不变。
     G.selected = null;
+    G.pointerIn = false;
     ui.showTree();
     ui.hideDetail?.();
   }
@@ -1812,6 +1880,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
 
   return {
     boot, startLevel, openTree, buy, cycleSpeed, toggleDebug, pause, resume, togglePause, G,
+    // S3-T1 补遗：详情浮窗锚点与树渲染共用同一纵向偏移（G.panY - viewCrop().bottom）。
+    treePanY,
     // 给 ui.js 判断要不要显示调试/倍速按钮（E5-S04）。
     debugAllowed: ALLOW_DEBUG,
     paintNodeIcon(canvasEl, node) {
@@ -1833,8 +1903,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
         g.fillText("?", NODE_SIZE / 2, NODE_SIZE / 2 + 1);
       } else drawNodeFace(g, node, 0, 0);
     },
-    toLevels() { flushSave(false); audio.setPaused?.(false); G.mode = "levels"; ui.showLevels(); },
-    toStart() { flushSave(false); audio.setPaused?.(false); G.mode = "start"; ui.showStart(); },
+    toLevels() { flushSave(false); audio.setPaused?.(false); G.mode = "levels"; G.pointerIn = false; ui.showLevels(); },
+    toStart() { flushSave(false); audio.setPaused?.(false); G.mode = "start"; G.pointerIn = false; ui.showStart(); },
     // 调试入口。enabled 为真时按钮高亮，点神通不扣仙缘；不改存档里的仙缘数字。
     // E2-S05 注：当前没有调用方（DOM 按钮走 ui.js 的 syncBattleHud / game.debug 状态），
     // 保留为只读查询 API（不动玩法、不写存档）；如需彻底删掉，建议与 E1-S02 的死分支清理一并处理。

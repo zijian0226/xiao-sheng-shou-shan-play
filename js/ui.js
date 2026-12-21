@@ -172,7 +172,9 @@ export function createUI(audio) {
     const sh = lr.height;
     const zoom = game.G.treeZoom || 1;
     const nx = (cr.left - lr.left) + ((node.x * zoom + game.G.panX) / 480) * cr.width;
-    const ny = (cr.top - lr.top) + ((node.y * zoom + game.G.panY) / 270) * cr.height;
+    // S3-T1 补遗：树渲染的纵向偏移是 G.panY - viewCrop().bottom，锚点必须同源。
+    const panY = game.treePanY ? game.treePanY() : game.G.panY;
+    const ny = (cr.top - lr.top) + ((node.y * zoom + panY) / 270) * cr.height;
     const nw = ((NODE_SIZE * zoom) / 480) * cr.width;
     const nh = ((NODE_SIZE * zoom) / 270) * cr.height;
     const pw = panel.offsetWidth;

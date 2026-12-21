@@ -676,10 +676,13 @@ h2 {
   line-height: 12px;
   padding: 8px;
 }
+/* S3-T1（v0.8.1 热修）：暂停按钮移出左上头像 / 血条区（真机刘海 safe-area-left 会把按钮往右推，压住画布 HUD 头像）。
+   改到左下角：避开画布 HUD（头像 40..58、血条 61..115、妖气条 y24..37、右上倒计时 / 妖王血条、右上调试按钮组），
+   落在横屏拇指可达区；左右下均叠加 safe-area 偏移。 */
 #btn-pause {
   position: absolute;
-  top: max(8px, env(safe-area-inset-top, 0px));
-  left: max(8px, env(safe-area-inset-left, 0px));
+  left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+  bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
 }
 .hud-tools {
   position: absolute;
