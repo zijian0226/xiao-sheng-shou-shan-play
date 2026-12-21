@@ -5,7 +5,12 @@ export const VW = 480;
 export const VH = 270;
 
 // E2-S07 数值校准（2026-12-20）：blightDmg 为每关妖气伤害系数，dps = floor(blight) × blightDmg × (1 - resist)；
-// 缺省（未配置）时 js/game.js 回退 0.42 保留旧行为。L1 0.15 / L2 0.08 / L3 0.05，后续调参只改这一个字段。
+// 缺省（未配置）时 js/game.js 回退 TUNING.blightDmgFallback（0.42）保留旧行为。L1 0.15 / L2 0.08 / L3 0.05，后续调参只改这一个字段。
+// E2-S02 三关场景表现（2026-12-20）：三关共用 assets/maps/battlefield.png（480×270 原图 1:1，DR-22 弹性口径不改），
+// 靠每关 tint（战斗内低透明度色调层，alpha ≤ 0.18，保持「地面低对比」）+ ground（地面标签）+ intro（场景说明）区分：
+//   L1 花果山山道 · 青绿林地 rgba(16, 72, 54, 0.14)
+//   L2 水帘洞外   · 冷蓝雾泽 rgba(18, 44, 84, 0.16)
+//   L3 妖王巢穴   · 暗紫裂岩 rgba(66, 22, 34, 0.16)
 export const LEVELS = [
   {
     id: 1,
@@ -14,17 +19,17 @@ export const LEVELS = [
     blight: 0.42,
     blightDmg: 0.15,
     xianMul: 1,
-    tint: "rgba(18, 28, 24, 0.72)",
+    tint: "rgba(16, 72, 54, 0.14)",
     ground: "forest",
     intro: "暗林里的骨兵顺着山道摸上来。",
     pool: [
       { kind: "skeleton", at: 0, w: 6 },
       { kind: "slime", at: 0, w: 3 },
-      { kind: "bat", at: 8, w: 3 },
-      { kind: "zombie", at: 12, w: 3 },
-      { kind: "eliteSkel", at: 22, w: 2 },
+      { kind: "bat", at: 8, w: 2 },
+      { kind: "zombie", at: 14, w: 2 },
+      { kind: "eliteSkel", at: 26, w: 1 },
     ],
-    boss: { kind: "boss", name: "骨将", hp: 260, dmg: 7, speed: 18, tint: "bone", xian: 18 },
+    boss: { kind: "boss", name: "骨将", hp: 260, dmg: 7, speed: 28, tint: "bone", xian: 18 },
   },
   {
     id: 2,
@@ -33,7 +38,7 @@ export const LEVELS = [
     blight: 0.58,
     blightDmg: 0.08,
     xianMul: 1.35,
-    tint: "rgba(16, 24, 36, 0.7)",
+    tint: "rgba(18, 44, 84, 0.16)",
     ground: "mist",
     intro: "夜雾里夹着弓手和飞妖。",
     pool: [
@@ -46,7 +51,7 @@ export const LEVELS = [
       { kind: "eliteSkel", at: 16, w: 2 },
       { kind: "ogre", at: 24, w: 2 },
     ],
-    boss: { kind: "boss", name: "白骨夫人", hp: 400, dmg: 8, speed: 20, tint: "pale", xian: 24 },
+    boss: { kind: "boss", name: "白骨夫人", hp: 270, dmg: 8, speed: 20, tint: "pale", xian: 24 },
   },
   {
     id: 3,
@@ -55,7 +60,7 @@ export const LEVELS = [
     blight: 0.75,
     blightDmg: 0.05,
     xianMul: 1.7,
-    tint: "rgba(36, 16, 18, 0.68)",
+    tint: "rgba(66, 22, 34, 0.16)",
     ground: "rift",
     intro: "裂隙把妖将整队吐出来。",
     pool: [
@@ -66,9 +71,57 @@ export const LEVELS = [
       { kind: "eliteSkel", at: 6, w: 3 },
       { kind: "ogre", at: 10, w: 3 },
     ],
-    boss: { kind: "boss", name: "混世妖王", hp: 560, dmg: 10, speed: 16, tint: "demon", xian: 32 },
+    boss: { kind: "boss", name: "混世妖王", hp: 340, dmg: 9, speed: 13, tint: "demon", xian: 32 },
   },
 ];
+
+// E2-S02：地面标签表（LEVELS[].ground 的取值白名单 → 选关卡片上的中文标签）。
+// 三关的地面色调由 LEVELS[].tint 决定；这里只负责「地面是什么样」的文字，UI 不直接拼字段。
+export const GROUND_LABELS = {
+  forest: "青绿林地",
+  mist: "冷蓝雾泽",
+  rift: "暗紫裂岩",
+};
+
+// 地面标签的唯一取口（未知 / 缺字段回落空串）。
+export function groundLabel(ground) {
+  return GROUND_LABELS[ground] || "";
+}
+
+// E2-S05 数值外置（2026-12-20）：js/game.js 里原先裸写的平衡 / 节奏常数集中到这一个常量块。
+// 只搬家不改值：默认值下行为与改前逐项一致（tools/bench-hotpath.mjs 的指纹可复核）。
+// 约定：game.js 只读 TUNING.xxx，不再裸写这些数；调数值只改这里。
+// 妖气每关系数仍读 LEVELS[].blightDmg（E2-S07），未配置时才回退 TUNING.blightDmgFallback。
+export const TUNING = {
+  // 妖气：缺省伤害系数（旧全局 0.42，保留为未配置关卡的兜底）
+  blightDmgFallback: 0.42,
+  // 刷怪节奏：间隔从 spawn.every 随进度 prog 线性收到 spawn.everyMin；每批只数按进度档位加怪
+  spawn: {
+    every: 1.40,
+    ramp: 0.55,
+    everyMin: 0.85,
+    batchBase: 1,
+    batchAt1: 0.3,
+    batchAdd1: 0,
+    batchAt2: 0.65,
+    batchAdd2: 0,
+  },
+  // 开战初铺怪（近段 / 远段）与同屏敌人上限
+  prefill: { near: 1, far: 5 },
+  enemyCap: 90,
+  // 通关奖励：(bonusBase + 关卡 id × bonusPerLevel) × LEVELS[].xianMul
+  bonus: { base: 10, perLevel: 6 },
+  // 神通：initCd 开局初始冷却；cd 冷却；dmgMul 伤害倍率（相对 dealt(英雄)）；range/radius 命中半径；
+  //       near/minNear 自动施放判定；pierce 穿透；burnMul 灼烧倍率；kb 击退距离；life 持续/弹道时长
+  skill: {
+    sweep: { initCd: 1.2, cd: 5.2, dmgMul: 2.3, range: 62, near: 64, arc: 1.05, kb: 10 },
+    eye: { initCd: 2, cd: 6.4, dmgMul: 1.7, pierce: 6, burnMul: 4, speed: 210, life: 0.7 },
+    root: { initCd: 2.4, cd: 8.5, dmgMul: 0.6, radius: 36, minNear: 3 },
+    giant: { initCd: 4, cd: 15, dmgMul: 4.2, radius: 74, near: 78, minNear: 4, bossRange: 96, kb: 16 },
+    cloud: { initCd: 2, cd: 6.2, dmgMul: 1.5, minHits: 2, minPicks: 2 },
+    clone: { initCd: 3, cd: 13, dmgMul: 0.6, life: 6.5 },
+  },
+};
 
 // 单根主干树（2026-12-20，方案 design/gdd/systems/shen-tong-tree-single-root-v1.md §7）：
 // 唯一根 sweep 在底部居中 (col 6, row 8)，主干向上生长（row 递减），分支左右展开，跨系汇合在顶部/末端。
@@ -157,19 +210,29 @@ export const KINDS = {
   boss: { sheet: "boss", sprite: "boss", hp: 260, dmg: 8, range: 18, cd: 0.85, speed: 16, r: 14, xian: 18, boss: true, name: "妖王" },
   monkey: { sheet: "ally", sprite: "monkey24", hp: 32, dmg: 5, range: 13, cd: 0.62, speed: 34, r: 7, name: "近战毫毛分身" },
   archer: { sheet: "ally", sprite: "archer24", hp: 18, dmg: 4, range: 210, cd: 0.72, speed: 0, r: 6, ranged: true, shot: "arrow", name: "远程毫毛分身" },
-  hero: { sheet: "hero", sprite: "xiaosheng", hp: 86, dmg: 7, range: 150, cd: 0.32, speed: 0, r: 8, name: "小圣" },
+  hero: { sheet: "hero", sprite: "xiaosheng", hp: 86, dmg: 10, range: 150, cd: 0.32, speed: 0, r: 8, name: "小圣" },
   clone: { sheet: "hero", sprite: "xiaosheng", hp: 24, dmg: 5, range: 130, cd: 0.4, speed: 0, r: 7, name: "分身" },
 };
 
 // 存档版本：treeVer 2 起为「单根树」口径（旧档在 load() 闸门整体回档，见方案 §8）。
 export const TREE_VER = 2;
 
+// E5-S05 存档 schema 版本（与 treeVer 并存，互不替代）：
+// - treeVer 管「神通树改版」：不等于 2 的旧档整体回档并一次性提示（口径未改）。
+// - v 管「存档结构与清洗规则」：存储 key 仍是 xiaosheng-shoushan-v1（不改 key，现网旧档才找得到）；
+//   现网线上档没有 v 字段，读取时视为 v1，经 migrate() 规范化后写回 `v: 2`（无损、不回档、不提示）。
+// - 未来更高版本（v > 2）尚未定义：按当前已知字段尽力读取并钳制，写回时以 SAVE_VERSION 标记（见报告「已知限制」）。
+export const SAVE_VERSION = 2;
+// 仙缘读取上限：合法游玩不可能达到（全部节点总价 686，单局收益百级），只挡脏数据/溢出。
+export const XIAN_MAX = 9999999;
+
 function fresh() {
-  return { treeVer: TREE_VER, xian: 0, ranks: {}, cleared: {}, stats: { kills: 0, clears: 0 }, last: 0 };
+  return { treeVer: TREE_VER, v: SAVE_VERSION, xian: 0, ranks: {}, cleared: {}, stats: { kills: 0, clears: 0 }, last: 0 };
 }
 
-// 旧神通 id 映射到新树。对得上的点亮新节点，对不上的旧键留着，避免读档报错。
-const OLD_TO_NEW = {
+// 旧神通 id 映射到新树。表内的旧键本身保留（不删，迁移可重入）；映射到的都是当前节点 id。
+// E4-S03：全表映射由 tests/data.test.mjs 逐条覆盖（导出给测试与后续 E10 跨系迁移复用）。
+export const OLD_TO_NEW = {
   eye: "eye",
   sweep: "sweep",
   root: "root",
@@ -210,6 +273,113 @@ function migrateRanks(ranks) {
   return changed;
 }
 
+// ---- E5-S05：存档迁移与规范化（读取与写回共用；不碰存储、不改入参） ----
+// ranks 白名单 = 现有节点 id ∪ OLD_TO_NEW 表内的历史旧 id：
+// 表内旧键保留（E4-S03「旧键保留」，迁移可重入）；表外未知键（脏数据 / 被注入的键）按 E5-S05 丢弃。
+const NODE_ID_SET = new Set(NODES.map((n) => n.id));
+const LEGACY_RANK_KEYS = new Set(Object.keys(OLD_TO_NEW));
+
+function knownRankKey(id) {
+  return NODE_ID_SET.has(id) || LEGACY_RANK_KEYS.has(id);
+}
+
+function isLevelId(id) {
+  return LEVELS.some((level) => level.id === id);
+}
+
+// xian：非数值 / 负 / 小数 / 超大 一律兜到 [0, XIAN_MAX] 整数。缺字段视为 0（不算改动）。
+function cleanXian(raw) {
+  const n = typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : 0;
+  const value = Math.max(0, Math.min(XIAN_MAX, n));
+  return { value, changed: raw !== undefined && raw !== value };
+}
+
+// ranks：只留白名单键 + 值 ≥1 的整数（负数 / 0 / 小数 <1 / 非数值 丢弃；1.9 → 1）。
+function cleanRanks(raw) {
+  const out = {};
+  let changed = false;
+  if (raw !== undefined && raw !== null && (typeof raw !== "object" || Array.isArray(raw))) changed = true;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const id of Object.keys(raw)) {
+      const v = raw[id];
+      const n = typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : 0;
+      if (!knownRankKey(id) || n < 1) { changed = true; continue; }
+      out[id] = n;
+      if (n !== v) changed = true;
+    }
+  }
+  return { ranks: out, changed };
+}
+
+// cleared：只留 LEVELS 里存在的关卡 id，值统一成 true（falsy 值与非关卡 id 丢弃）。
+function cleanCleared(raw) {
+  const out = {};
+  let changed = false;
+  if (raw !== undefined && raw !== null && (typeof raw !== "object" || Array.isArray(raw))) changed = true;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw)) {
+      const id = Number(key);
+      const v = raw[key];
+      if (!isLevelId(id) || !v) { changed = true; continue; }
+      out[id] = true;
+      if (v !== true) changed = true;
+    }
+  }
+  return { cleared: out, changed };
+}
+
+// stats：只留 kills / clears 两个非负整数；缺失/非对象/负值/浮点/多余字段都兜成合法结构。
+function cleanStats(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const pick = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+  const kills = pick(src.kills);
+  const clears = pick(src.clears);
+  let changed = raw !== undefined;
+  if (changed && raw && typeof raw === "object" && !Array.isArray(raw)
+    && src.kills === kills && src.clears === clears && Object.keys(src).length === 2) changed = false;
+  return { stats: { kills, clears }, changed };
+}
+
+// last：非数值 / 负 / 小数 兜成 ≥0 整数（是否存在的关卡由 suggestedLevel 兜底，不在这里改语义）。
+function cleanLast(raw) {
+  const n = typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : 0;
+  const value = Math.max(0, n);
+  return { last: value, changed: raw !== undefined && raw !== value };
+}
+
+// 集中迁移入口（E5-S05）：把已过 treeVer 闸门的原始存档迁移 + 清洗成当前 schema。
+// 返回 { save, changed }：changed 为真 = 需要回写一次（v1→v2、旧 id 迁移或清洗改过值）。
+function normalize(raw) {
+  let changed = raw.v !== SAVE_VERSION;
+  // 1) 旧 id 映射与 giant 补前置（沿用既有 migrateRanks，作用在副本上，不改调用方对象）
+  const srcRanks = raw.ranks && typeof raw.ranks === "object" && !Array.isArray(raw.ranks) ? { ...raw.ranks } : {};
+  if (migrateRanks(srcRanks)) changed = true;
+  // 2) 逐字段钳制 / 白名单
+  const xian = cleanXian(raw.xian);
+  const rank = cleanRanks(srcRanks);
+  const cleared = cleanCleared(raw.cleared);
+  const stats = cleanStats(raw.stats);
+  const last = cleanLast(raw.last);
+  if (xian.changed || rank.changed || cleared.changed || stats.changed || last.changed) changed = true;
+  return {
+    changed,
+    save: {
+      v: SAVE_VERSION,
+      treeVer: TREE_VER,
+      xian: xian.value,
+      ranks: rank.ranks,
+      cleared: cleared.cleared,
+      stats: stats.stats,
+      last: last.last,
+    },
+  };
+}
+
+// 纯函数导出（测试 / 后续 E10 迁移复用）：只迁移清洗，不读写存储、不改入参。
+export function migrate(raw) {
+  return normalize(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}).save;
+}
+
 // 存储适配器：浏览器里就是 localStorage（行为与改前完全一致）；
 // 测试/工具用 __useStorage(mem) 注入内存 stub，避免碰真实存储。
 // 注意：这段必须留在下面 `save = load()` 之前，否则 store() 会撞上 TDZ。
@@ -224,27 +394,21 @@ if (migrated || treeReset) persist();
 
 function load() {
   try {
+    migrated = false;
     const raw = store().getItem(KEY);
     if (!raw) return fresh();
     const data = JSON.parse(raw);
     // 损坏数据（非对象 / 数组等）：按新档重建，不写回档提示标记（方案 §8.1 / SV-03）。
     if (!data || typeof data !== "object" || Array.isArray(data)) return fresh();
-    // 回档闸门：只认 treeVer === 2。旧档（缺字段 / 值为 1 / null / 字符串等）整体回档为新档，
+    // 回档闸门（口径未改）：只认 treeVer === 2。旧档（缺字段 / 值为 1 / null / 字符串等）整体回档为新档，
     // 同时带一次性提示标记并立即落盘（方案 §8.1 / SV-01、SV-04）；不再走 migrateRanks 补亮。
     if (data.treeVer !== TREE_VER) {
       treeReset = true;
       return { ...fresh(), treeResetNotice: true };
     }
-    const ranks = { ...(data.ranks || {}) };
-    migrated = migrateRanks(ranks);
-    const next = {
-      treeVer: TREE_VER,
-      xian: data.xian | 0,
-      ranks,
-      cleared: data.cleared || {},
-      stats: data.stats || { kills: 0, clears: 0 },
-      last: data.last | 0,
-    };
+    // E5-S05：treeVer 2 的档（含现网无 `v` 的 v1 档）走集中迁移：无损升级并回写一次 `v: 2`。
+    const { save: next, changed } = normalize(data);
+    migrated = changed;
     // 旧档回档后的一次性提示标记要随档保留，直到 UI 展示后清除（SV-05）。
     if (data.treeResetNotice) next.treeResetNotice = true;
     return next;
@@ -253,12 +417,32 @@ function load() {
   }
 }
 
+// E5-S05：写回只写白名单字段（固定结构），存档对象上混进的临时字段 / 脏键不会落盘；
+// 写前同样清洗，保证落盘内容始终合法（v / treeVer / xian / ranks / cleared / stats / last
+// + 可选的 treeResetNotice）。
+export const SAVE_FIELDS = ["v", "treeVer", "xian", "ranks", "cleared", "stats", "last"];
+
+function snapshot(s) {
+  const out = {
+    v: SAVE_VERSION,
+    treeVer: TREE_VER,
+    xian: cleanXian(s.xian).value,
+    ranks: cleanRanks(s.ranks).ranks,
+    cleared: cleanCleared(s.cleared).cleared,
+    stats: cleanStats(s.stats).stats,
+    last: cleanLast(s.last).last,
+  };
+  if (s.treeResetNotice) out.treeResetNotice = true;
+  return out;
+}
+
 export function persist() {
-  try { store().setItem(KEY, JSON.stringify(save)); } catch { /* ignore */ }
+  try { store().setItem(KEY, JSON.stringify(snapshot(save))); } catch { /* ignore */ }
 }
 
 export function resetSave() {
   const next = fresh();
+  save.v = next.v;
   save.treeVer = next.treeVer;
   save.xian = next.xian;
   save.ranks = next.ranks;
@@ -282,8 +466,27 @@ export function rank(id) {
   return save.ranks[id] || 0;
 }
 
+// E2-S01：解锁与「下一关」单一事实源。全项目（data/ui/game）只走这四个函数，
+// 不要在 UI 里直接读 save.cleared，也不要写死关卡号判断下一关。
+export function levelById(id) {
+  return LEVELS.find((level) => level.id === id) || null;
+}
+
+export function levelCleared(id) {
+  return !!levelById(id) && !!save.cleared[id];
+}
+
 export function levelOpen(id) {
+  if (!levelById(id)) return false;
   return id === 1 || !!save.cleared[id - 1];
+}
+
+// 下一关：按 LEVELS 顺序取当前关的下一关；不存在或尚未解锁都返回 null（不越权）。
+export function nextLevelId(id) {
+  const idx = LEVELS.findIndex((level) => level.id === id);
+  if (idx < 0 || idx + 1 >= LEVELS.length) return null;
+  const nextId = LEVELS[idx + 1].id;
+  return levelOpen(nextId) ? nextId : null;
 }
 
 export function suggestedLevel() {
@@ -394,6 +597,7 @@ export function __reload() {
   migrated = false;
   treeReset = false;
   const next = load();
+  save.v = next.v;
   save.treeVer = next.treeVer;
   save.xian = next.xian;
   save.ranks = next.ranks;

@@ -1,4 +1,4 @@
-import { LEVELS, NODES, NODE_SIZE, FACTIONS, save, resetSave, clearTreeResetNotice, rank, prereqMet, nextCost, maxRank, suggestedLevel, isPlanned, isPath } from "./data.js";
+import { LEVELS, NODES, NODE_SIZE, FACTIONS, save, resetSave, clearTreeResetNotice, rank, prereqMet, nextCost, maxRank, suggestedLevel, isPlanned, isPath, levelOpen, levelCleared, nextLevelId, groundLabel } from "./data.js";
 
 // 旧档整体回档后的一次性提示（方案 §8.1 / SV-05）：复用现有文本元素显示，不新造 DOM/CSS。
 const TREE_RESET_NOTICE = "神通树已改版为单根树，存档已回档";
@@ -99,16 +99,34 @@ export function createUI(audio) {
     const xianEl = $("levels-xian");
     if (xianEl) xianEl.textContent = `仙缘 ${save.xian}`;
     for (const level of LEVELS) {
-      const open = level.id === 1 || save.cleared[level.id - 1];
+      // E2-S01：解锁与通关状态走 data.js 单一事实源（levelOpen / levelCleared），UI 不直接读存档标记。
+      const open = levelOpen(level.id);
+      const cleared = levelCleared(level.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "card" + (save.cleared[level.id] ? " cleared" : "");
+      btn.className = "card" + (cleared ? " cleared" : "");
       btn.disabled = !open;
       const kicker = document.createElement("em");
       kicker.textContent = `第 ${level.id} 关`;
       const name = document.createElement("strong");
       name.classList.add("fit-text");
       fillKeep(name, level.name, 224, '18px "Fusion Pixel 12"');
+      // E2-S02（2026-12-20）：选关卡片消费 LEVELS[].ground（地面标签）与 LEVELS[].intro（场景说明），
+      // 色块用该关的 tint 叠在固定底色上，让三关在选关页一眼可辨（战斗内同一套 tint 由 game.js 的 drawLevelTint 叠加）。
+      const groundText = groundLabel(level.ground);
+      const ground = document.createElement("span");
+      ground.className = "level-ground";
+      const swatch = document.createElement("span");
+      swatch.className = "level-swatch";
+      swatch.style.backgroundColor = "#232a26";
+      swatch.style.backgroundImage = `linear-gradient(${level.tint}, ${level.tint})`;
+      const groundName = document.createElement("span");
+      groundName.className = "level-ground-name";
+      groundName.textContent = groundText;
+      ground.append(swatch, groundName);
+      const intro = document.createElement("span");
+      intro.className = "level-intro";
+      intro.textContent = level.intro || "";
       const blight = document.createElement("span");
       blight.className = "keep";
       blight.textContent = `妖气侵蚀 +${level.blight.toFixed(2)}/秒`;
@@ -116,10 +134,13 @@ export function createUI(audio) {
       mul.className = "keep";
       mul.textContent = `仙缘 ×${level.xianMul}`;
       const state = document.createElement("i");
-      state.textContent = save.cleared[level.id] ? "已守住" : open ? "可挑战" : "未开启";
-      btn.append(kicker, name, blight, mul, state);
+      state.textContent = cleared ? "已守住" : open ? "可挑战" : "未开启";
+      btn.append(kicker, name);
+      if (groundText) btn.append(ground);
+      if (intro.textContent) btn.append(intro);
+      btn.append(blight, mul, state);
       btn.addEventListener("click", () => {
-        if (!open) return;
+        if (!levelOpen(level.id)) return;
         audio.unlock();
         game.startLevel(level.id);
       });
@@ -128,6 +149,12 @@ export function createUI(audio) {
   }
 
   let detailNode = null;
+
+  // 2026-12-21（DEF-S2-QA-03）：收起详情面板（进入神通树默认视图用），清掉浮窗锚点。
+  function hideDetail() {
+    detailNode = null;
+    $("detail").classList.add("hidden");
+  }
 
   function overlaps(a, b) {
     return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
@@ -320,9 +347,21 @@ export function createUI(audio) {
     return document.fullscreenElement || document.webkitFullscreenElement || null;
   }
 
+  // E3-S02 全屏入口策略：开始页 + 暂停面板都可切全屏；DOM 按钮 #btn-fullscreen 是唯一主入口
+  // （不新增画布/手势入口）。不支持全屏的浏览器（如 iOS Safari 的 iPhone）直接隐藏按钮且不报错。
   function canFullscreen() {
     const root = document.documentElement;
-    return !!(root.requestFullscreen || root.webkitRequestFullscreen);
+    const hasRequest = typeof root.requestFullscreen === "function"
+      || typeof root.webkitRequestFullscreen === "function";
+    if (!hasRequest) return false;
+    if (document.fullscreenEnabled === false) return false;
+    if (document.webkitFullscreenEnabled === false) return false;
+    return true;
+  }
+
+  function fullscreenScreenAllowed() {
+    const screen = document.body.dataset.screen;
+    return screen === "start" || screen === "pause";
   }
 
   function syncFullscreenBtn() {
@@ -330,11 +369,13 @@ export function createUI(audio) {
     if (!btn) return;
     if (!canFullscreen()) {
       btn.classList.add("hidden");
+      btn.disabled = true;
       return;
     }
-    const onStart = document.body.dataset.screen === "start";
-    btn.classList.toggle("hidden", !onStart);
+    btn.disabled = false;
+    btn.classList.toggle("hidden", !fullscreenScreenAllowed());
     btn.textContent = fullscreenEl() ? "退出" : "全屏";
+    btn.setAttribute("aria-pressed", fullscreenEl() ? "true" : "false");
   }
 
   async function enterFullscreen() {
@@ -490,6 +531,7 @@ export function createUI(audio) {
   return {
     bind,
     showDetail,
+    hideDetail,
     followDetail() { placeDetail(); },
     setStartProgress(done, total) {
       const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
@@ -536,6 +578,7 @@ export function createUI(audio) {
     },
     showTree() {
       hideAll();
+      hideDetail();
       document.body.dataset.screen = "tree";
       syncFullscreenBtn();
       const video = $("start-video");
@@ -589,7 +632,9 @@ export function createUI(audio) {
         const actions = $("result-actions");
         actions.replaceChildren();
         actions.append(button("再守一次", () => game.startLevel(r.level.id)));
-        if (r.level.id < 3) actions.append(button("下一关", () => game.startLevel(r.level.id + 1)));
+        // E2-S01：下一关由 nextLevelId 决定（无数字关卡号；不存在/未解锁都不显示按钮）。
+        const nextId = nextLevelId(r.level.id);
+        if (nextId !== null) actions.append(button("下一关", () => game.startLevel(nextId)));
         actions.append(button("神通修行", () => game.openTree()));
         actions.append(button("返回选关", () => game.toLevels()));
       } else {
@@ -612,7 +657,13 @@ export function createUI(audio) {
     },
     pause() {
       if (!game) return;
-      if (game.G.mode === "battle") game.pause();
+      // E2-S04：Esc / 画布热区统一走 game.togglePause：battle↔paused 互切，
+      // result / tree / levels / start 一律不产生状态变更（不产生非法状态）。
+      // E2-S05 收口注记：**DOM 为唯一主入口**——界面上的暂停入口只有 #btn-pause（与 Esc / 切后台），
+      // 画布内的 16×16 暂停热区已删除；这里保留 ui.pause 作为统一委托入口（外部调用 / 既有静态断言钉住），
+      // 不再新增任何画布内入口。
+      if (game.togglePause) game.togglePause();
+      else if (game.G.mode === "battle") game.pause();
       else if (game.G.mode === "paused") game.resume();
     },
     mute() {
@@ -620,8 +671,26 @@ export function createUI(audio) {
       return muted;
     },
     fail(msg) {
-      $("loading").classList.remove("hidden");
-      $("loading").textContent = msg;
+      // E2-S03：加载失败不只给一段文本——补「重试」按钮与一句提示（需通过静态服务器打开）。
+      const box = $("loading");
+      box.classList.remove("hidden");
+      box.replaceChildren();
+      const wrap = document.createElement("div");
+      wrap.className = "load-fail";
+      const title = document.createElement("p");
+      title.className = "load-fail-msg";
+      title.textContent = msg;
+      const hint = document.createElement("p");
+      hint.className = "load-fail-hint";
+      hint.textContent = "请确认是通过 HTTP 静态服务器打开页面（直接双击 index.html 会被浏览器拦掉模块加载），然后重试。";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "btn";
+      retry.id = "btn-retry-load";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => location.reload());
+      wrap.append(title, hint, retry);
+      box.append(wrap);
     },
   };
 }

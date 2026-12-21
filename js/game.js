@@ -1,6 +1,6 @@
 import {
   KINDS, LEVELS, NODES, NODE_SIZE, VW, VH, save, persist, rank, mods, tryBuy, prereqMet, nextCost, maxRank,
-  isPlanned, FACTIONS,
+  isPlanned, FACTIONS, levelById, levelOpen, TUNING,
 } from "./data.js";
 
 // 派系配色（2026-12-20）：颜色只表示派系；状态继续用亮度、描边样式和角标区分。
@@ -32,6 +32,97 @@ const FOO_FRAMES = {
   ebow: { idle: 6, move: 6, attack: 12, hurt: 4, death: 8 },
 };
 
+// ── E5-S02：separate() 分桶 + 倍速子步（2026-12-20）────────────────────────
+// separate() 改前是 90 单位全量两两比较（n(n-1)/2 = 4005 次/帧，O(n²)）。
+// 改后按 y 分桶：桶高 24 > 最大两两碰撞阈值（妖王 r14 + 妖将 r10 − 1 = 23），
+// 所以只需要比对同桶与左右相邻桶（|Δy| ≥ 24 的一对必不碰撞）。
+// 同桶 / 相邻桶内的候选按下标升序归并，成对处理顺序与「i 升序、j 升序」的全量写法一致，
+// 只是跳过了一开始就不碰撞的对 → 1× 行为与改前逐帧一致（bench 指纹可复核）。
+const SEP_BUCKET = 24;
+const SEP_BUCKETS = 16; // y ∈ [0, 270) → 最多 12 桶，留余量
+const sepBuckets = Array.from({ length: SEP_BUCKETS }, () => []);
+const sepBucketOf = [];
+const sepCursor = new Int32Array(SEP_BUCKETS);
+const SEP_NONE = 0x7fffffff;
+
+function sepBucketIndex(y) {
+  const b = Math.floor(y / SEP_BUCKET);
+  return b < 0 ? 0 : b >= SEP_BUCKETS ? SEP_BUCKETS - 1 : b;
+}
+
+// 每个桶的游标单调前进（i 递增）：返回桶 b 里第一个下标 > i 的位置。
+function sepCursorAfter(b, i) {
+  const arr = sepBuckets[b];
+  let k = sepCursor[b];
+  while (k < arr.length && arr[k] <= i) k += 1;
+  sepCursor[b] = k;
+  return k;
+}
+
+// 对 list 做一次分离推挤（原地修改 x/y）。stats 可选，累加：
+// calls（调用次数）/ units（参与单位总数）/ cmp（实际比较对数）/ naive（全量两两对数 n(n-1)/2）。
+// 导出给测试与 bench 用同一份计数口径；运行期只被 separate() 同步调用，不会重入。
+export function separatePass(list, stats) {
+  const n = list.length;
+  for (let b = 0; b < SEP_BUCKETS; b += 1) sepBuckets[b].length = 0;
+  sepBucketOf.length = n;
+  for (let i = 0; i < n; i += 1) {
+    const b = sepBucketIndex(list[i].y);
+    sepBucketOf[i] = b;
+    sepBuckets[b].push(i);
+  }
+  for (let b = 0; b < SEP_BUCKETS; b += 1) sepCursor[b] = 0;
+  let cmp = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = list[i];
+    const bi = sepBucketOf[i];
+    const self = sepBuckets[bi];
+    const left = bi > 0 ? sepBuckets[bi - 1] : null;
+    const right = bi < SEP_BUCKETS - 1 ? sepBuckets[bi + 1] : null;
+    let ps = sepCursorAfter(bi, i);
+    let pl = left ? sepCursorAfter(bi - 1, i) : 0;
+    let pr = right ? sepCursorAfter(bi + 1, i) : 0;
+    for (;;) {
+      const js = ps < self.length ? self[ps] : SEP_NONE;
+      const jl = left && pl < left.length ? left[pl] : SEP_NONE;
+      const jr = right && pr < right.length ? right[pr] : SEP_NONE;
+      let j = js;
+      if (jl < j) j = jl;
+      if (jr < j) j = jr;
+      if (j === SEP_NONE) break;
+      if (j === js) ps += 1;
+      else if (j === jl) pl += 1;
+      else pr += 1;
+      cmp += 1;
+      const b = list[j];
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 0.01;
+      const min = a.r + b.r - 1;
+      if (d >= min) continue;
+      const push = (min - d) * 0.35;
+      dx /= d; dy /= d;
+      if (!a.boss) { a.x -= dx * push; a.y -= dy * push; }
+      if (!b.boss) { b.x += dx * push; b.y += dy * push; }
+    }
+  }
+  if (stats) {
+    stats.calls += 1;
+    stats.units += n;
+    stats.cmp += cmp;
+    stats.naive += (n * (n - 1)) / 2;
+  }
+  return cmp;
+}
+
+// 倍速固定子步上限（秒）。3× 时一帧总量 = wall × speed ≤ 0.034 × 3 = 0.102s，拆成 ≤0.034s 的子步后，
+// 投射物每子步位移 ≤ 210 × 0.034 ≈ 7.1px < 最小碰撞直径（见 tests/perf-substep.test.mjs 的验证），
+// 不会一帧跨过单位。1× 时 dt = wall ≤ 0.034 → 恒 1 步，与改前逐帧一致。
+export const FRAME_STEP_MAX = 0.034;
+export function substepsFor(dt) {
+  return Math.max(1, Math.ceil(dt / FRAME_STEP_MAX));
+}
+
 export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed = false }) {
   const canvas = document.getElementById("view");
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -49,6 +140,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     blight: 0,
     kills: 0,
     runXian: 0,
+    killXian: 0,
     entities: [],
     shots: [],
     sparks: [],
@@ -62,13 +154,19 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     panX: 0,
     panY: 0,
     treeZoom: 1,
-    selected: "sweep",
+    // 2026-12-21（DEF-S2-QA-03）：进入神通树默认不选中节点、不展开详情面板
+    // （避免遮挡根节点右缘与底部仙缘条）；点节点后再选中并展开详情。
+    selected: null,
     cd: {},
     shake: 0,
     bg: null,
     queue: [],
     speed: 1,
     debug: false,
+    // E5-S02 测量口径（bench / 测试读取）：separate 调用次数、参与单位总数、实际比较对数、全量两两对数。
+    sepStats: { calls: 0, units: 0, cmp: 0, naive: 0 },
+    // 仅测试/工具：数组时记录每个子步的投射物位移（默认 null，运行期零开销）。
+    trace: null,
   };
 
   const bgs = {};
@@ -208,13 +306,19 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
 
   function beginCast(e) {
     if (!e || e.hp <= 0 || e.clip === "death") return;
+    // 校准 v2 M2（2026-12-21）：施法不打断普攻——攻击动作中不切 cast，技能照常结算
+    if (e.clip === "attack") return;
     playClip(e, "cast");
   }
 
+  // E2-S03 胜负同帧竞态显式定序：「妖王先死则胜」。
+  // - 妖王先死 → onKill(boss) 置 winT（本局结果已锁定为胜），此后同帧/胜利演出期间小圣倒下不再置败；
+  // - 小圣先死 → 本函数置 G.ended=true，妖王随后同帧死亡时 onKill 的 `!G.ended` 不成立，不会改判胜利。
   function killHero() {
     if (!G.hero || G.hero.clip === "death") return;
     G.hero.hp = 0;
     bumpEntities();
+    if (G.winT > 0) return;
     G.ended = true;
     G.downT = heroAnims.death.total / 1000;
     playClip(G.hero, "death");
@@ -286,6 +390,18 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.drawImage(images.battlefield, 0, 0);
   }
 
+  // E2-S02（2026-12-20）：三关场景表现区分——按关叠一层低透明度色调（js/data.js 的 LEVELS[].tint，
+  // alpha ≤ 0.18 保持「地面低对比」）。画在地图之上、所有单位与特效之下，不碰 HUD、不改地图像素，
+  // 也不引入新素材；填色外扩 8px 是为了摇屏（translate）时不露出没染色的一圈边。
+  function drawLevelTint() {
+    const t = G.level.tint;
+    if (!t) return;
+    ctx.fillStyle = t;
+    ctx.fillRect(-8, -8, VW + 16, VH + 16);
+  }
+
+  // DR-22 弹性口径（2026-12-20）：地面以整张场景图为主（assets/maps/battlefield.png，480×270 原图 1:1 绘制，
+  // 不硬缩非整数倍），三关共用同一张底图；区分靠 E2-S02 的每关色调层 drawLevelTint()（LEVELS[].tint，低透明度）。
   function ensureBgs() {
     if (bgs[1]) return;
     for (const level of LEVELS) bgs[level.id] = images.battlefield;
@@ -318,7 +434,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   }
 
   function spawnEnemy(kind, x, y) {
-    if (enemies().length >= 90) return;
+    // E2-S05：同屏敌人上限收进 TUNING.enemyCap（原裸数 90，值未改）。
+    if (enemies().length >= TUNING.enemyCap) return;
     const band = playBand();
     const e = makeUnit(kind, x ?? VW + 8 + Math.random() * 16, y ?? (band.top + Math.random() * (band.bottom - band.top)));
     e.facing = "left";
@@ -382,12 +499,44 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   const flushOnExit = () => { flushSave(false); };
   window.addEventListener("pagehide", flushOnExit);
   window.addEventListener("beforeunload", flushOnExit);
+
+  // E2-S04 暂停/恢复（单一入口，API / Esc / 可见性 / 画布热区都走这里）：
+  // battle → paused：落盘 + 暂停音频（环境音停播、音效静音）+ 显示暂停界面。
+  // paused → battle：恢复模拟 + 恢复音频 + 隐藏暂停界面。
+  function pause() {
+    if (G.mode !== "battle") return false;
+    flushSave(false);
+    G.mode = "paused";
+    audio.setPaused?.(true);
+    ui.showPause();
+    return true;
+  }
+
+  function resume() {
+    if (G.mode !== "paused") return false;
+    G.mode = "battle";
+    audio.setPaused?.(false);
+    ui.showBattle();
+    return true;
+  }
+
+  // Esc：battle↔paused 互切；result / tree / levels / start 一律不动（不产生非法状态）。
+  function togglePause() {
+    if (G.mode === "battle") return pause();
+    if (G.mode === "paused") return resume();
+    return false;
+  }
+
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushSave(false);
+    if (document.visibilityState !== "hidden") return; // 回前台不自动继续：停在暂停界面（E2-S04）
+    flushSave(false);
+    if (G.mode === "battle") pause(); // 切后台自动暂停：冻结模拟 + 停音频 + 落盘
   });
 
   function startLevel(id) {
-    const level = LEVELS.find((l) => l.id === id) || LEVELS[0];
+    // E2-S01：关卡查找与解锁校验走 data.js 单一事实源；不存在/未解锁一律拦截（不切模式、不写档）。
+    const level = levelById(id);
+    if (!level || !levelOpen(level.id)) return false;
     ensureBgs();
     G.mode = "battle";
     G.level = level;
@@ -396,6 +545,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     G.blight = 0;
     G.kills = 0;
     G.runXian = 0;
+    G.killXian = 0;
     G.shots = [];
     G.sparks = [];
     G.marks = [];
@@ -404,16 +554,27 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     G.bossOut = false;
     G.ended = false;
     G.shake = 0;
-    G.cd = { sweep: 1.2, eye: 2, root: 2.4, clone: 3, cloud: 2, giant: 4 };
+    // E2-S05：开局初始冷却来自 TUNING.skill.*.initCd（原裸数表，值未改）；新增技能必须在这里和 TUNING 同时加键。
+    G.cd = {
+      sweep: TUNING.skill.sweep.initCd,
+      eye: TUNING.skill.eye.initCd,
+      root: TUNING.skill.root.initCd,
+      clone: TUNING.skill.clone.initCd,
+      cloud: TUNING.skill.cloud.initCd,
+      giant: TUNING.skill.giant.initCd,
+    };
     G.bg = bgs[level.id];
     save.last = level.id;
     flushSave(true);
     deploy();
-    for (let i = 0; i < 10; i++) spawnEnemy(pickKind(), 130 + Math.random() * 70);
-    for (let i = 0; i < 26; i++) spawnEnemy(pickKind(), 220 + Math.random() * 250);
+    // E2-S05 / 校准 v2：开战初铺怪走 TUNING.prefill（near / far，当前值见 data.js TUNING.prefill）。
+    for (let i = 0; i < TUNING.prefill.near; i++) spawnEnemy(pickKind(), 130 + Math.random() * 70);
+    for (let i = 0; i < TUNING.prefill.far; i++) spawnEnemy(pickKind(), 220 + Math.random() * 250);
     ui.showBattle();
+    audio.setPaused?.(false);
     audio.unlock();
     audio.startMusic();
+    return true;
   }
 
   function aimPoint() {
@@ -464,6 +625,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     const gain = Math.max(1, Math.round((e.xian || 1) * G.level.xianMul));
     save.xian += gain;
     G.runXian += gain;
+    G.killXian += gain;
     save.stats.kills += 1;
     const heal = mods().regen;
     if (heal && G.hero && G.hero.hp > 0) G.hero.hp = Math.min(G.hero.hpMax, G.hero.hp + heal);
@@ -532,14 +694,17 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     const h = G.hero;
     if (!h || h.hp <= 0 || h.clip === "death") return;
     const m = mods();
+    // E2-S05：各神通的冷却 / 倍率 / 范围统一来自 TUNING.skill（只搬家不改值）。
+    const sk = TUNING.skill;
     const aim = aimPoint();
     const ang = Math.atan2(aim.y - h.y, aim.x - h.x);
-    const near = enemies().filter((e) => dist(e, h) < 78);
-    if (rank("giant") && G.cd.giant <= 0 && (near.length >= 4 || (G.boss && G.boss.hp > 0 && dist(G.boss, h) < 96))) {
-      G.cd.giant = 15;
+    const near = enemies().filter((e) => dist(e, h) < sk.giant.near);
+    if (rank("giant") && G.cd.giant <= 0
+      && (near.length >= sk.giant.minNear || (G.boss && G.boss.hp > 0 && dist(G.boss, h) < sk.giant.bossRange))) {
+      G.cd.giant = sk.giant.cd;
       mark(h.x, h.y, 72, "#ffb020", 0.32);
         G.queue.push({ t: 0.24, run() {
-        for (const e of enemies()) if (dist(e, h) < 74) damage(e, dealt(h) * 4.2, { kb: 16, from: h });
+        for (const e of enemies()) if (dist(e, h) < sk.giant.radius) damage(e, dealt(h) * sk.giant.dmgMul, { kb: sk.giant.kb, from: h });
         G.shake = 6;
         audio.play("punch2", 0.5);
         burst(h.x, h.y, "#ffd060", 16);
@@ -547,50 +712,50 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       beginCast(h);
       return;
     }
-    if (rank("root") && G.cd.root <= 0 && near.length >= 3) {
-      G.cd.root = 8.5;
+    if (rank("root") && G.cd.root <= 0 && near.length >= sk.root.minNear) {
+      G.cd.root = sk.root.cd;
       const x = clamp(aim.x, HERO_X + 22, VW - 16);
       const y = clamp(aim.y, 16, VH - 16);
       mark(x, y, 34, "#7ef6ff", 0.34);
       G.queue.push({ t: 0.26, run() {
-        for (const e of enemies()) if (dist(e, { x, y }) < 36) damage(e, dealt(h) * 0.6, { root: m.rootDur, quiet: true });
+        for (const e of enemies()) if (dist(e, { x, y }) < sk.root.radius) damage(e, dealt(h) * sk.root.dmgMul, { root: m.rootDur, quiet: true });
         audio.play("click", 0.35);
       } });
       beginCast(h);
       return;
     }
     if (rank("eye") && G.cd.eye <= 0) {
-      G.cd.eye = 6.4;
-      shoot(h, ang, { speed: 210, dmg: dealt(h) * 1.7, pierce: 6, burn: 4 * m.burn, color: "#ffcf4a", r: 3, life: 0.7 });
+      G.cd.eye = sk.eye.cd;
+      shoot(h, ang, { speed: sk.eye.speed, dmg: dealt(h) * sk.eye.dmgMul, pierce: sk.eye.pierce, burn: sk.eye.burnMul * m.burn, color: "#ffcf4a", r: 3, life: sk.eye.life });
       audio.blip(680, 0.08, "square", 0.03);
       beginCast(h);
       return;
     }
-    if (rank("sweep") && G.cd.sweep <= 0 && enemies().some((e) => dist(e, h) < 64)) {
-      G.cd.sweep = 5.2;
+    if (rank("sweep") && G.cd.sweep <= 0 && enemies().some((e) => dist(e, h) < sk.sweep.near)) {
+      G.cd.sweep = sk.sweep.cd;
       const cx = h.x + Math.cos(ang) * 26;
       const cy = h.y + Math.sin(ang) * 14;
       mark(cx, cy, 28, "#9af6ff", 0.22);
       let hits = 0;
       for (const e of enemies()) {
-        if (dist(e, h) > 62) continue;
+        if (dist(e, h) > sk.sweep.range) continue;
         let diff = Math.atan2(e.y - h.y, e.x - h.x) - ang;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > 1.05) continue;
-        damage(e, dealt(h) * 2.3, { kb: 10, from: h });
+        if (Math.abs(diff) > sk.sweep.arc) continue;
+        damage(e, dealt(h) * sk.sweep.dmgMul, { kb: sk.sweep.kb, from: h });
         hits += 1;
       }
       if (hits) audio.play("slice", 0.35);
       beginCast(h);
       return;
     }
-    if (m.cloudHits >= 2 && G.cd.cloud <= 0) {
+    if (m.cloudHits >= sk.cloud.minHits && G.cd.cloud <= 0) {
       const picks = enemies().slice().sort((a, b) => dist(a, h) - dist(b, h)).slice(0, m.cloudHits);
-      if (picks.length >= 2) {
-        G.cd.cloud = 6.2;
+      if (picks.length >= sk.cloud.minPicks) {
+        G.cd.cloud = sk.cloud.cd;
         for (const e of picks) {
-          damage(e, dealt(h) * 1.5, { from: h });
+          damage(e, dealt(h) * sk.cloud.dmgMul, { from: h });
           G.sparks.push({ x: h.x, y: h.y - 10, x2: e.x, y2: e.y, life: 0.18, color: "#fff4a8", bolt: true, s: 1 });
         }
         audio.play("click", 0.3);
@@ -599,9 +764,9 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       }
     }
     if (rank("clone") && G.cd.clone <= 0 && !friends().some((e) => e.clone)) {
-      G.cd.clone = 13;
-      const c = makeUnit("clone", HERO_X + 22, HERO_Y + 10, { team: "ally", clone: true, life: 6.5, facing: "right" });
-      c.dmg = h.dmg * 0.6;
+      G.cd.clone = sk.clone.cd;
+      const c = makeUnit("clone", HERO_X + 22, HERO_Y + 10, { team: "ally", clone: true, life: sk.clone.life, facing: "right" });
+      c.dmg = h.dmg * sk.clone.dmgMul;
       G.entities.push(c);
       bumpEntities();
       burst(c.x, c.y, "#9ad7ff", 8);
@@ -620,7 +785,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     }
     advanceClip(h, dt);
     if (h.cd > 0) h.cd -= dt;
-    if (h.clip === "cast" || h.clip === "attack" || h.clip === "death") return;
+    // 校准 v2 M2（2026-12-21）：heroAttack 只被 attack/death 拦住，cast 不再吞掉普攻节拍
+    if (h.clip === "attack" || h.clip === "death") return;
     if (h.cd > 0) return;
     const aim = aimPoint();
     h.aimAng = Math.atan2(aim.y - h.y, aim.x - h.x);
@@ -739,11 +905,16 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   }
 
   function updateShots(dt) {
+    const trace = G.trace;
     for (const p of G.shots) {
+      const x0 = trace ? p.x : 0;
+      const y0 = trace ? p.y : 0;
       p.life -= dt;
       if (p.g) p.vy += p.g * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      // E5-S02 测试钩子：G.trace 为数组时记录本子步的位移段（默认 null，不分配）。
+      if (trace) trace.push({ team: p.team, x0, y0, x1: p.x, y1: p.y, r: p.r });
       if (p.trail) {
         G.sparks.push({ x: p.x, y: p.y, vx: 0, vy: 0, life: 0.28, color: p.color, s: 1 });
       }
@@ -769,29 +940,20 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   function separate() {
     separateList.length = 0;
     for (const e of G.entities) if (e.hp > 0 && !e.hold && !e.hero) separateList.push(e);
-    const list = separateList;
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        const d = Math.hypot(dx, dy) || 0.01;
-        const min = a.r + b.r - 1;
-        if (d >= min) continue;
-        const push = (min - d) * 0.35;
-        dx /= d; dy /= d;
-        if (!a.boss) { a.x -= dx * push; a.y -= dy * push; }
-        if (!b.boss) { b.x += dx * push; b.y += dy * push; }
-      }
-    }
+    // E5-S02：按 y 分桶筛近邻（separatePass），比较次数记入 G.sepStats 供 bench / 测试采集。
+    separatePass(separateList, G.sepStats);
     if (G.hero) { G.hero.x = HERO_X; G.hero.y = HERO_Y; }
   }
 
   function finish(win, reason) {
     if (G.mode === "result") return;
+    // E2-S03 定序兜底：「妖王先死则胜」——只要胜利计时还挂着，失败结算不得抢跑。
+    if (!win && G.winT > 0) return;
     G.mode = "result";
-    const bonus = win ? Math.round((10 + G.level.id * 6) * G.level.xianMul) : 0;
+    // 结算对账口径：本局仙缘 G.runXian = 击杀所得 G.killXian + 通关奖励 bonus（失败局 bonus = 0），
+    // 且 save.xian 的增量与 G.runXian 完全一致（见 tests/flow-closure.test.mjs）。
+    // E2-S05：奖励系数收进 TUNING.bonus（base 10 / perLevel 6，值未改）。
+    const bonus = win ? Math.round((TUNING.bonus.base + G.level.id * TUNING.bonus.perLevel) * G.level.xianMul) : 0;
     if (bonus) {
       save.xian += bonus;
       G.runXian += bonus;
@@ -806,6 +968,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       win, reason, bonus,
       kills: G.kills,
       xian: G.runXian,
+      killXian: G.killXian,
       time: G.time,
       level: G.level,
       hp: Math.max(0, Math.round(G.hero.hp)),
@@ -828,11 +991,12 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     }
     for (const k of Object.keys(G.cd)) G.cd[k] = Math.max(0, G.cd[k] - dt);
     const m = mods();
-    G.blight += dt * G.level.blight;
-    if (G.hero && G.hero.hp > 0) {
+    // 校准 v2 M1（2026-12-21）：妖气只守到妖王登场，登场即止（不再累积、不再扣血）
+    if (!G.bossOut) G.blight += dt * G.level.blight;
+    if (G.hero && G.hero.hp > 0 && !G.bossOut) {
       const n = Math.floor(G.blight);
-      // 每关可调的妖气伤害系数（E2-S07）：缺省回退 0.42 保留旧行为。
-      const dps = n * (G.level.blightDmg ?? 0.42) * (1 - m.resist);
+      // 每关可调的妖气伤害系数（E2-S07）：缺省回退 TUNING.blightDmgFallback（0.42）保留旧行为。
+      const dps = n * (G.level.blightDmg ?? TUNING.blightDmgFallback) * (1 - m.resist);
       if (dps > 0) G.hero.hp -= dps * dt;
       if (G.hero.hp <= 0) killHero();
     }
@@ -857,10 +1021,12 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     if (!G.bossOut) {
       const prog = 1 - G.left / G.level.duration;
       G.spawnAcc = (G.spawnAcc || 0) + dt;
-      const interval = Math.max(0.16, 0.42 - prog * 0.22);
+      // E2-S05 / 校准 v2：刷怪节奏与批次档位收进 TUNING.spawn（every / ramp / everyMin / batch*，当前值见 data.js TUNING.spawn）。
+      const sp = TUNING.spawn;
+      const interval = Math.max(sp.everyMin, sp.every - prog * sp.ramp);
       if (G.spawnAcc >= interval) {
         G.spawnAcc = 0;
-        const batch = 2 + (prog > 0.3 ? 1 : 0) + (prog > 0.65 ? 2 : 0);
+        const batch = sp.batchBase + (prog > sp.batchAt1 ? sp.batchAdd1 : 0) + (prog > sp.batchAt2 ? sp.batchAdd2 : 0);
         for (let i = 0; i < batch; i++) spawnEnemy(pickKind());
       }
     }
@@ -876,6 +1042,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     });
     G.sparks = G.sparks.filter((s) => s.life > 0);
     if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 14);
+    // E2-S03 同帧定序「妖王先死则胜」：killHero 在 winT 挂起时不置 downT；
+    // 即便两者都归零同帧到达，finish 也会拒绝 winT>0 时的失败结算，随后由胜利分支收尾。
     if (G.downT > 0) {
       G.downT -= dt;
       if (G.downT <= 0) finish(false, "小圣被妖气和妖怪压倒了");
@@ -1016,39 +1184,11 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.fillRect(x + 1, y + 7, 5, 1);
   }
 
-  // 右上角倒计时占 y=4..20、x=428..474；妖王血条占 y=4..22、x=362..474。
-  // 倍速和调试贴在它们下方右对齐，避免挡住倒计时、妖王血条和左上角信息。
-  const SPEED_BTN = { x: VW - 28, y: 24, w: 22, h: 14 };
-  const DEBUG_BTN = { x: VW - 62, y: 24, w: 32, h: 14 };
-
-  function hitBox(p, box) {
-    return p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h;
-  }
-
-  function drawPixelButton(box, label, on) {
-    ctx.fillStyle = on ? "#3a2a10" : "#101014";
-    ctx.fillRect(box.x, box.y, box.w, box.h);
-    ctx.strokeStyle = on ? "#ffe56a" : "#c8b48a";
-    ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
-    ctx.fillStyle = on ? "#ffe56a" : "#f3e6c2";
-    ctx.font = FONT8;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 1);
-  }
-
-  // 画布内的倍速/调试按钮（E5-S04：正式模式既不绘制也不响应热区）。
-  // 现在实际入口是 DOM 按钮（#btn-speed / #btn-debug），这里只在调试模式下保留兼容绘制。
-  function drawBattleTools() {
-    if (!ALLOW_DEBUG) return;
-    ctx.save();
-    drawPixelButton(SPEED_BTN, `${G.speed || 1}×`, (G.speed || 1) !== 1);
-    // 调试打开时只高亮按钮，不在画面上写说明。
-    // 开启后仙缘按无限处理：已满足前置的节点可以白点，存档里的仙缘数字不改。
-    drawPixelButton(DEBUG_BTN, "调试", G.debug);
-    ctx.restore();
-  }
-
+  // E2-S05（2026-12-20）双重输入入口收口：**DOM 为唯一主入口**。
+  // 原先画布内还画着一套倍速/调试按钮（SPEED_BTN / DEBUG_BTN + drawPixelButton + drawBattleTools，
+  // 其中 drawBattleTools 早已没有任何调用点）并在 canvas pointerdown 里用 hitBox 抢点击；
+  // 现在这两块画布按钮与热区整体删除，界面入口只剩 DOM 按钮 #btn-speed / #btn-debug（E5-S04 门禁不变：
+  // 正式模式按钮带 hidden + disabled，CSS 再兜一层）。下面两个函数只保留为调试 API（DOM 按钮与 __xs 调用）。
   function cycleSpeed() {
     if (!ALLOW_DEBUG) return;
     if (G.mode !== "battle") return;
@@ -1065,20 +1205,6 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     G.debug = !G.debug;
     audio.play("click", 0.25);
     ui.syncBattleHud?.();
-  }
-
-  function handleBattleTool(p) {
-    if (!ALLOW_DEBUG) return false;
-    if (G.mode !== "battle") return false;
-    if (hitBox(p, SPEED_BTN)) {
-      cycleSpeed();
-      return true;
-    }
-    if (hitBox(p, DEBUG_BTN)) {
-      toggleDebug();
-      return true;
-    }
-    return false;
   }
 
   function drawHud() {
@@ -1139,7 +1265,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
       ctx.strokeStyle = "#fff";
       ctx.strokeRect(VW - 94.5, 8.5 + oy, 79, 6);
     }
-    // 暂停、倍速和调试改由屏幕角落的 DOM 按钮承接，热区按触屏尺寸放大。
+    // E2-S05：画布上不再画暂停/倍速/调试按钮（改前右上角那套画布按钮已删除）。
+    // DOM 为唯一主入口：#btn-pause / #btn-speed / #btn-debug（热区按触屏尺寸 44px，见 css/game.css）。
   }
 
   function icon(id, x, y, g = ctx) {
@@ -1355,6 +1482,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     if (G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
     if (images.battlefield) drawMap();
     else { ctx.fillStyle = "#121614"; ctx.fillRect(0, 0, VW, VH); }
+    drawLevelTint();
     for (const mk of G.marks) {
       ctx.beginPath();
       ctx.arc(mk.x, mk.y, mk.r, 0, Math.PI * 2);
@@ -1493,15 +1621,14 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   // 底部 dock 上，只监听 canvas 会漏掉那根手指、导致捏合失效。树界面内所有 pointer 都计入。
   let suppressTreeClickUntil = 0;
 
+  // E2-S05 双重输入入口收口：**DOM 为唯一主入口**。
+  // 改前这里还有（a）画布左上 16×16 逻辑像素的暂停热区（调 ui.pause）与（b）画布内倍速/调试按钮的 hitBox 判定。
+  // 现在暂停只由 DOM 按钮 #btn-pause（以及 Esc / 切后台）触发，倍速与调试只由 #btn-speed / #btn-debug 触发；
+  // canvas 上的指针事件只用于瞄准点（G.pointer），不再承担任何按钮语义。
   canvas.addEventListener("pointerdown", (e) => {
     const p = pt(e);
     G.pointer = p;
     G.pointerIn = true;
-    if (G.mode === "battle" && p.x < 16 && p.y < 16) {
-      ui.pause();
-      return;
-    }
-    if (handleBattleTool(p)) return;
   });
   canvas.addEventListener("pointermove", (e) => {
     G.pointer = pt(e);
@@ -1611,7 +1738,8 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   }, { passive: false });
   canvas.addEventListener("pointerleave", () => { G.pointerIn = false; });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") ui.pause();
+    // E2-S04：Esc 统一走 togglePause（battle↔paused），其它模式 no-op。
+    if (e.key === "Escape") togglePause();
     if (e.key.toLowerCase() === "m") ui.mute();
   });
 
@@ -1628,7 +1756,13 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     // 正式模式恒按 1× 走；只有 ?debug=1 时 G.speed 才生效（E5-S04）。
     const speed = ALLOW_DEBUG ? (G.speed || 1) : 1;
     const dt = G.mode === "battle" ? wall * speed : wall;
-    update(dt);
+    // E5-S02：倍速按固定子步推进（每子步 ≤ FRAME_STEP_MAX）；1× 时 substepsFor 恒为 1，
+    // 仍是 update(dt / steps) 走一次、步长与改前完全相同。
+    const steps = substepsFor(dt);
+    for (let s = 0; s < steps; s += 1) {
+      update(dt / steps);
+      if (G.mode !== "battle") break; // 本帧内已结算（result）/切走 → 不再推进后续子步
+    }
     draw();
     // 落盘节流用真实墙上时钟，不受 dt 钳制与倍速影响（E5-S03 / DEF-S1-02）。
     tickSave(real);
@@ -1655,9 +1789,11 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     drag = null;
     pinch = null;
     suppressTreeClickUntil = 0;
+    // DEF-S2-QA-03：进入树默认收起详情（selected=null），根节点与底部仙缘条不被遮挡；
+    // 玩家点节点后由树点击处理写 G.selected 并 showDetail，动线不变。
+    G.selected = null;
     ui.showTree();
-    const node = NODES.find((n) => n.id === G.selected) || NODES[1];
-    ui.showDetail(node);
+    ui.hideDetail?.();
   }
 
   function buy(id) {
@@ -1675,7 +1811,7 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
   }
 
   return {
-    boot, startLevel, openTree, buy, cycleSpeed, toggleDebug, G,
+    boot, startLevel, openTree, buy, cycleSpeed, toggleDebug, pause, resume, togglePause, G,
     // 给 ui.js 判断要不要显示调试/倍速按钮（E5-S04）。
     debugAllowed: ALLOW_DEBUG,
     paintNodeIcon(canvasEl, node) {
@@ -1697,18 +1833,13 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
         g.fillText("?", NODE_SIZE / 2, NODE_SIZE / 2 + 1);
       } else drawNodeFace(g, node, 0, 0);
     },
-    toLevels() { flushSave(false); G.mode = "levels"; ui.showLevels(); },
-    toStart() { flushSave(false); G.mode = "start"; ui.showStart(); },
-    resume() { if (G.mode === "paused") { G.mode = "battle"; ui.showBattle(); } },
+    toLevels() { flushSave(false); audio.setPaused?.(false); G.mode = "levels"; ui.showLevels(); },
+    toStart() { flushSave(false); audio.setPaused?.(false); G.mode = "start"; ui.showStart(); },
     // 调试入口。enabled 为真时按钮高亮，点神通不扣仙缘；不改存档里的仙缘数字。
+    // E2-S05 注：当前没有调用方（DOM 按钮走 ui.js 的 syncBattleHud / game.debug 状态），
+    // 保留为只读查询 API（不动玩法、不写存档）；如需彻底删掉，建议与 E1-S02 的死分支清理一并处理。
     debugEntry() {
       return { enabled: ALLOW_DEBUG && !!G.debug, speed: ALLOW_DEBUG ? (G.speed || 1) : 1 };
-    },
-    pause() {
-      if (G.mode !== "battle") return;
-      flushSave(false);
-      G.mode = "paused";
-      ui.showPause();
     },
   };
 }

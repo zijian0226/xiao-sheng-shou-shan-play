@@ -4,6 +4,9 @@ export function createAudio() {
   const buffers = {};
   let ctx = null;
   let muted = false;
+  // E2-S04：暂停态（战斗暂停 / 切后台）。暂停时整体静音：环境音循环停掉（定时器清掉），
+  // 音效/提示音也不播；恢复或离开暂停后环境音按原状态重启。与用户静音开关互不影响。
+  let paused = false;
   let lastHit = 0;
   let musicTimer = null;
   let musicWanted = false;
@@ -19,10 +22,10 @@ export function createAudio() {
     const c = context();
     if (c.state === "suspended") {
       return c.resume().then(() => {
-        if (musicWanted && c.state === "running") startMusic();
+        if (musicWanted && !paused && c.state === "running") startMusic();
       }).catch(() => {});
     }
-    if (c.state === "running" && musicWanted) startMusic();
+    if (c.state === "running" && musicWanted && !paused) startMusic();
     return Promise.resolve();
   }
 
@@ -36,7 +39,7 @@ export function createAudio() {
   }
 
   function play(name, volume = 0.32) {
-    if (muted || !buffers[name] || !ctx || ctx.state !== "running") return;
+    if (muted || paused || !buffers[name] || !ctx || ctx.state !== "running") return;
     const now = ctx.currentTime;
     if ((name.startsWith("hit") || name === "chop" || name === "punch") && now - lastHit < 0.04) return;
     if (name.startsWith("hit") || name === "chop" || name === "punch") lastHit = now;
@@ -49,7 +52,7 @@ export function createAudio() {
   }
 
   function blip(freq, dur, type, volume) {
-    if (muted || !ctx || ctx.state !== "running") return;
+    if (muted || paused || !ctx || ctx.state !== "running") return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
@@ -63,14 +66,14 @@ export function createAudio() {
 
   function startMusic() {
     musicWanted = true;
-    if (muted) return;
+    if (muted || paused) return;
     if (!ctx || ctx.state !== "running") {
       unlock();
       return;
     }
     if (musicTimer) return;
     musicTimer = setInterval(() => {
-      if (muted) return;
+      if (muted || paused) return;
       const freq = scale[step % scale.length] / (step % 8 === 0 ? 2 : 1);
       blip(freq, 0.18, "triangle", 0.018);
       if (step % 4 === 0) blip(freq / 2, 0.22, "sine", 0.02);
@@ -87,5 +90,19 @@ export function createAudio() {
     return muted;
   }
 
-  return { load, play, blip, startMusic, toggleMute, isMuted, context, unlock };
+  // 暂停/恢复音频（E2-S04）：pause 时停掉环境音定时器并屏蔽音效；resume 时按 musicWanted 重启。
+  function setPaused(on) {
+    paused = !!on;
+    if (paused) {
+      if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+      return;
+    }
+    if (musicWanted) startMusic();
+  }
+
+  function isPaused() {
+    return paused;
+  }
+
+  return { load, play, blip, startMusic, toggleMute, isMuted, setPaused, isPaused, context, unlock };
 }

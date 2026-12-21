@@ -142,6 +142,17 @@ button {
   pointer-events: auto;
 }
 .hidden { display: none !important; }
+/* E2-S03：加载失败界面（ui.fail）——错误文案 + 一句提示 + 重试按钮 */
+.load-fail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+}
+.load-fail-msg { margin: 0; }
+.load-fail-hint { margin: 0; color: var(--dim); font-size: 12px; line-height: 16px; max-width: 320px; }
 
 #screen-start {
   position: fixed;
@@ -258,7 +269,8 @@ button {
   pointer-events: auto;
   touch-action: manipulation;
 }
-body:not([data-screen="start"]) .fs-btn { display: none; }
+/* E3-S02 全屏入口策略：开始页 + 暂停面板可切全屏（DOM #btn-fullscreen 唯一主入口）；其它界面隐藏。 */
+body:not([data-screen="start"]):not([data-screen="pause"]) .fs-btn { display: none; }
 .start-link:hover,
 .start-link:focus-visible {
   color: #ffe56a;
@@ -370,6 +382,17 @@ h2 {
 .card .keep, .dock-note .keep { white-space: nowrap; overflow-wrap: normal; }
 .card:disabled { filter: grayscale(0.8) brightness(0.65); cursor: default; }
 .card.cleared i { color: #8dcea0; }
+/* E2-S02 三关场景表现：选关卡片上的地面色块（该关 tint 叠在固定底色上）+ 地面标签 + 一句场景说明。
+   战斗内同一套 tint 由 js/game.js 的 drawLevelTint() 叠在地图之上；这里只是选关页的预览。 */
+.card .level-ground { display: flex; align-items: center; gap: 5px; }
+.card .level-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.card .level-intro { color: var(--dim); }
 
 .menu-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .btn {

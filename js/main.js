@@ -98,8 +98,10 @@ async function main() {
   ui.setStartProgress(0, total);
   const imageJobs = Object.entries(files).map(([key, src]) => track(loadImage(src)).then((img) => [key, img]));
   const fontJob = track(Promise.all([
-    document.fonts.load('8px "Fusion Pixel 8"', "小圣守山仙缘12×加载中%开始游戏升级天赋"),
-    document.fonts.load('12px "Fusion Pixel 12"', "小圣守山仙缘12×开始游戏升级天赋"),
+    // 字体预载样张：与玩家可见文案同源——开始页第二个入口按 DR-21 统一为「神通修行」，
+    // 四字必须落在样张里，否则首帧会回退字体（旧术语已从样张移除，见 S2-T7）。
+    document.fonts.load('8px "Fusion Pixel 8"', "小圣守山仙缘12×加载中%开始游戏神通修行"),
+    document.fonts.load('12px "Fusion Pixel 12"', "小圣守山仙缘12×开始游戏神通修行"),
     document.fonts.ready,
   ]).catch(() => {}));
   const posterJob = track(loadImage("assets/ui/start-bg.jpg"));
