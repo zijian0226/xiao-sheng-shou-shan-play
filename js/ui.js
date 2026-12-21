@@ -3,6 +3,49 @@ import { LEVELS, NODES, NODE_SIZE, FACTIONS, save, resetSave, clearTreeResetNoti
 // 旧档整体回档后的一次性提示（方案 §8.1 / SV-05）：复用现有文本元素显示，不新造 DOM/CSS。
 const TREE_RESET_NOTICE = "神通树已改版为单根树，存档已回档";
 
+// S3-T2（v0.8.2 热修 · 真机试玩反馈「暂停不适合放在下面，可以放在倒计时左边」）：
+// 右上 HUD 基准（与 js/game.js drawHud() 同一套逻辑坐标，单位 = 480×270 逻辑像素）：
+//   top=4      倒计时框 / 妖王血条的上沿 y=4（+oy，oy = 顶部被裁掉的逻辑高度 = Math.round(viewCrop().top)）
+//   rightLimit=362 = VW-118，妖王血条最左缘（VW-118..VW-6），比倒计时框（VW-52..VW-6）更靠左 → 取它做安全边界
+//   gap=8      按钮右缘与 HUD 最左边界留 8 逻辑像素
+//   hot=44     热区边长（CSS px，与 #battle-hud .hud-btn 的 min-width/min-height 44px 一致）
+export const PAUSE_HUD = { vw: 480, vh: 270, top: 4, rightLimit: 480 - 118, gap: 8, hot: 44 };
+
+// 把「右上 HUD 倒计时框 / 妖王血条左侧」换算成 CSS px（纯函数，便于单测；不碰 DOM）。
+// 换算式（与 tools/smoke-browser.mjs 的 PAUSE_OVERLAP_EXPR 同源）：
+//   scale     = rect.height / 270                                  // 1 逻辑像素 = 多少 CSS px（= --cover）
+//   oy        = Math.round(max(0, viewTop - rect.top) / scale)     // 画布顶部被裁掉的逻辑高度（drawHud 的 oy）
+//   hudTop    = rect.top + (4 + oy) * scale                        // HUD 顶（倒计时框 / 妖王血条上沿 y=4+oy）
+//   rightEdge = rect.left + ((362 - 8) / 480) * rect.width         // 逻辑 x=354 = 妖王血条左缘 362 - 间隔 8
+//   left      = rightEdge - 按钮宽，再夹进 [safe.left, 视口宽 - safe.right - 按钮宽]
+//   top       = hudTop，再夹进 [safe.top, 可视底 - 按钮高 - safe.bottom]
+// 返回 null 的三种情形（都由 css/game.css 的右上静态兜底接手，不硬算到屏幕外）：
+//   ① 画布几何还没就绪（宽/高为 0）；② 竖屏（#rotate-hint 遮罩，is-portrait）；③ 右上 HUD 被裁出视口右缘。
+export function pauseBtnPlacement({
+  rect,
+  vW,
+  vH,
+  viewTop = 0,
+  bw = PAUSE_HUD.hot,
+  bh = PAUSE_HUD.hot,
+  safe = { top: 0, right: 0, bottom: 0, left: 0 },
+  portrait = false,
+} = {}) {
+  if (!rect || !(rect.width > 0) || !(rect.height > 0) || !(vW > 0) || !(vH > 0)) return null;
+  if (portrait) return null;
+  const scale = rect.height / PAUSE_HUD.vh || 1;
+  const oy = Math.round(Math.max(0, viewTop - rect.top) / scale);
+  const hudTop = rect.top + (PAUSE_HUD.top + oy) * scale;
+  const rightEdge = rect.left + ((PAUSE_HUD.rightLimit - PAUSE_HUD.gap) / PAUSE_HUD.vw) * rect.width;
+  if (rightEdge > vW - safe.right) return null;
+  const maxLeft = Math.max(safe.left, vW - safe.right - bw);
+  const maxTop = Math.max(safe.top, viewTop + vH - safe.bottom - bh);
+  return {
+    left: Math.round(Math.min(maxLeft, Math.max(safe.left, rightEdge - bw))),
+    top: Math.round(Math.min(maxTop, Math.max(safe.top, hudTop))),
+  };
+}
+
 export function createUI(audio) {
   const $ = (id) => document.getElementById(id);
   let game = null;
@@ -91,6 +134,61 @@ export function createUI(audio) {
       speedBtn.classList.toggle("on", speed !== 1);
     }
     if (debugBtn) debugBtn.classList.toggle("on", !!game.G.debug);
+  }
+
+  // S3-T2（v0.8.2 热修）：把 #btn-pause 放到右上 HUD 倒计时框 / 妖王血条的左侧。
+  // 画布是 480×270 逻辑坐标、由 --cover 缩放 + #stage 居中裁切，所以「倒计时左边」只能按当前视口换算成 CSS px。
+  // 换算式在 pauseBtnPlacement()（见文件顶部注释与单测 tests/pause-placement.test.mjs）。
+  // 触发时机：resize / orientationchange / visualViewport(resize,scroll) / fullscreenchange、
+  //   画布尺寸变化（ResizeObserver，覆盖 index.html 里 fitStageSoon 的延迟重算）、以及进入战斗（showBattle）。
+  // 拿不到几何 / 竖屏（#rotate-hint 遮罩）/ 右上 HUD 被裁出视口时清掉 inline，回到 css/game.css 的右上静态兜底。
+  let safeProbe = null;
+  // safe-area 四个内缩量：让浏览器用 env() 解析成 px（iOS 刘海 / 圆角 / 底部横条）。无 getComputedStyle 时按 0 处理。
+  function readSafeInsets() {
+    const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+    if (typeof getComputedStyle !== "function" || !document.body || typeof document.createElement !== "function") return zero;
+    if (!safeProbe) {
+      safeProbe = document.createElement("div");
+      safeProbe.setAttribute("aria-hidden", "true");
+      safeProbe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:0;height:0;visibility:hidden;pointer-events:none;"
+        + "padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+      document.body.append(safeProbe);
+    }
+    const cs = getComputedStyle(safeProbe);
+    const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+    return { top: num(cs.paddingTop), right: num(cs.paddingRight), bottom: num(cs.paddingBottom), left: num(cs.paddingLeft) };
+  }
+
+  function placePauseBtn() {
+    const btn = $("btn-pause");
+    const canvas = $("view");
+    if (!btn || !canvas || typeof canvas.getBoundingClientRect !== "function") return;
+    const vv = window.visualViewport;
+    const body = document.body;
+    const portrait = !!(body && body.classList && body.classList.contains("is-portrait"));
+    const spot = pauseBtnPlacement({
+      rect: canvas.getBoundingClientRect(),
+      vW: (vv && vv.width) || window.innerWidth || 0,
+      vH: (vv && vv.height) || window.innerHeight || 0,
+      viewTop: vv && typeof vv.offsetTop === "number" ? vv.offsetTop : 0,
+      bw: btn.offsetWidth || PAUSE_HUD.hot,
+      bh: btn.offsetHeight || PAUSE_HUD.hot,
+      safe: readSafeInsets(),
+      portrait,
+    });
+    if (!spot) {
+      // 回 CSS 兜底（css/game.css 的 top + right 静态定位）；非战斗界面按钮本就 hidden，这里清样式也不报错。
+      btn.style.left = "";
+      btn.style.top = "";
+      btn.style.right = "";
+      btn.style.bottom = "";
+      return;
+    }
+    btn.style.left = `${spot.left}px`;
+    btn.style.top = `${spot.top}px`;
+    // 同时设置 left 与 right 会把绝对定位元素拉宽 → 必须把兜底的 right/bottom 显式置 auto。
+    btn.style.right = "auto";
+    btn.style.bottom = "auto";
   }
 
   function renderLevels() {
@@ -516,6 +614,21 @@ export function createUI(audio) {
       audio.unlock();
       if (api.G.mode === "battle") api.pause();
     });
+    // S3-T2（v0.8.2 热修）：暂停按钮的定位触发时机（视口 / 旋屏 / 全屏 / 可视视口 / 画布尺寸变化）。
+    window.addEventListener("resize", placePauseBtn);
+    window.addEventListener("orientationchange", placePauseBtn);
+    document.addEventListener("fullscreenchange", placePauseBtn);
+    document.addEventListener("webkitfullscreenchange", placePauseBtn);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", placePauseBtn);
+      window.visualViewport.addEventListener("scroll", placePauseBtn);
+    }
+    // 画布尺寸变化 = --cover 变了（含 index.html 里 fitStageSoon 的 100/300/600ms 延迟重算）→ 定位跟着走。
+    if (typeof ResizeObserver === "function") {
+      const viewEl = $("view");
+      if (viewEl) new ResizeObserver(placePauseBtn).observe(viewEl);
+    }
+    placePauseBtn();
     $("btn-speed").addEventListener("click", () => {
       if (!api.debugAllowed) return;
       audio.unlock();
@@ -601,8 +714,11 @@ export function createUI(audio) {
       syncFullscreenBtn();
       $("battle-hud").classList.remove("hidden");
       syncBattleHud();
+      // S3-T2（v0.8.2 热修）：进战斗（含暂停恢复 startLevel→showBattle / resume→showBattle）时按当前视口重算暂停按钮位置。
+      placePauseBtn();
     },
     syncBattleHud,
+    placePauseBtn,
     showPause() {
       document.body.dataset.screen = "pause";
       syncFullscreenBtn();

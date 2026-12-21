@@ -676,13 +676,19 @@ h2 {
   line-height: 12px;
   padding: 8px;
 }
-/* S3-T1（v0.8.1 热修）：暂停按钮移出左上头像 / 血条区（真机刘海 safe-area-left 会把按钮往右推，压住画布 HUD 头像）。
-   改到左下角：避开画布 HUD（头像 40..58、血条 61..115、妖气条 y24..37、右上倒计时 / 妖王血条、右上调试按钮组），
-   落在横屏拇指可达区；左右下均叠加 safe-area 偏移。 */
+/* S3-T2（v0.8.2 热修 · 真机试玩反馈「暂停不适合放在下面，可以放在倒计时左边」）：
+   暂停按钮移到右上 HUD 倒计时框 / 妖王血条的左侧（v0.8.1 的左下锚定作废）。
+   HUD 画在 480×270 逻辑画布上，由 --cover 缩放 + #stage 居中裁切，所以「倒计时左边」不能纯 CSS 写死：
+   js/ui.js 的 placePauseBtn() 按 canvas.getBoundingClientRect() 换算成 CSS px 写 inline left/top，
+   换算式：left = rect.left + ((354)/480) * rect.width - 按钮宽；top = rect.top + (4 + oy) * (rect.height/270)，
+   其中 354 = 妖王血条最左缘 (VW-118=362) - 间隔 8，oy = 顶部被裁掉的逻辑高度（round(viewCrop().top)）。
+   本规则只是 JS 跑之前的静态兜底 + 竖屏（#rotate-hint 遮罩）/ 右上 HUD 被裁出视口时的退路：
+   top 对齐 HUD 顶（逻辑 y=4，叠加 safe-area-inset-top）；right = 26.25vw + 6px（= (1-354/480)vw + 间距），
+   兜底位置同样在倒计时框（428..474）与妖王血条（362..474）左侧，不会压 HUD。 */
 #btn-pause {
   position: absolute;
-  left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
-  bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  right: calc(26.25vw + 6px);
 }
 .hud-tools {
   position: absolute;
@@ -694,7 +700,7 @@ h2 {
 }
 .hud-tools .hud-btn { position: relative; }
 /* 发布门禁（E5-S04 / Q7=A）：没有 ?debug=1 时整个工具组不显示也不占位。
-   容器是绝对定位在右上角、pointer-events:none，隐藏后不影响左下 #btn-pause 与画面排版。 */
+   容器是绝对定位在右上角（top ≥ 56px）、pointer-events:none，隐藏后不影响右上倒计时左侧的 #btn-pause 与画面排版。 */
 body:not(.debug-mode) .hud-tools { display: none; }
 #btn-speed.on, #btn-debug.on {
   border-color: #ffe56a;
