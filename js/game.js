@@ -123,10 +123,17 @@ export function substepsFor(dt) {
   return Math.max(1, Math.ceil(dt / FRAME_STEP_MAX));
 }
 
-export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed = false }) {
+export function createGame({ images, anims, heroAnims, cloneAnims, audio, ui, debugAllowed = false }) {
   const canvas = document.getElementById("view");
   const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = false;
+
+  // S3-CLONE-WIRE-01（2026-12-22）：毫毛分身专用动画（assets/sprites/clone/{idle,attack}，72×64、锚点 [36,57]）。
+  // 结构与 heroAnims 相同：{ frames, durations, anchor, total, loop }。
+  // 缺省（测试/工具的旧调用只传 heroAnims）时退回小圣的 idle/attack，保证不崩。
+  const cAnims = cloneAnims && cloneAnims.idle && cloneAnims.attack
+    ? cloneAnims
+    : { idle: heroAnims.idle, attack: heroAnims.attack };
 
   // E5-S04 / Q7=A 发布门禁：只有 ?debug=1 才放开调试与倍速。
   // 正式模式（默认）下 G.debug 恒为 false、G.speed 恒为 1，free 购买与画布热区都不生效。
@@ -320,6 +327,46 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     // 校准 v2 M2（2026-12-21）：施法不打断普攻——攻击动作中不切 cast，技能照常结算
     if (e.clip === "attack") return;
     playClip(e, "cast");
+  }
+
+  // ── S3-CLONE-WIRE-01（2026-12-22）：毫毛分身的动作与出弹时序 ─────────────────
+  // idle = 1 帧循环（400ms，先不做呼吸动画）；attack = 12 帧 ≈ 1000ms 的 oneshot 挥棍。
+  // 12 帧里第 7 帧（f07 impact-lunge，0-based 下标 6）是下劈发力点，帧起点 = 前 6 帧时长和 ≈ 498ms。
+  // 弹道在跨过该时刻的那一帧射出（不是起手瞬间），随后收招回 idle；
+  // e.cd = KINDS.clone.cd = 1.0s = 攻击动画总长 → 一轮「举棒 → 棒到 → 出弹 → 收招」正好接下一轮。
+  // 用独立的 cAnims / clip 状态机，不走 advanceClip（那套是 heroAnims + 小圣 355ms 出手，不能混用）。
+  const CLONE_HIT_FRAME = 6;
+  const CLONE_HIT_MS = cAnims.attack.durations.slice(0, CLONE_HIT_FRAME).reduce((s, d) => s + d, 0);
+
+  function playCloneClip(e, name) {
+    if (!e || e.hp <= 0) return;
+    e.clip = name;
+    e.clipMs = 0;
+    e.hitSent = name !== "attack";
+  }
+
+  // 出手：沿用原有参数（最近 140 内、160 速、#9ad7ff、life 0.5），只是把「找目标」挪到发力点。
+  // 目标在发力点重新取一次（起手到发力点约 0.5s，原目标可能已死或走出射程）。
+  function cloneShoot(e) {
+    const t = nearest(e, enemies(), e.range);
+    if (!t) return;
+    const ang = Math.atan2(t.y - e.y, t.x - e.x);
+    shoot(e, ang, { speed: 160, dmg: dealt(e), color: "#9ad7ff", life: 0.5 });
+  }
+
+  function advanceCloneClip(e, dt) {
+    const clip = cAnims[e.clip] || cAnims.idle;
+    e.clipMs += dt * 1000;
+    if (e.clip === "attack" && !e.hitSent && e.clipMs >= CLONE_HIT_MS) {
+      e.hitSent = true;
+      cloneShoot(e);
+    }
+    if (!clip.loop && e.clipMs >= clip.total) {
+      e.clip = "idle";
+      e.clipMs = 0;
+      e.hitSent = false;
+      e.state = "idle";
+    }
   }
 
   // E2-S03 胜负同帧竞态显式定序：「妖王先死则胜」。
@@ -823,13 +870,28 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
         return;
       }
     }
-    if (rank("clone") && G.cd.clone <= 0 && !friends().some((e) => e.clone)) {
+    if (rank("clone") && G.cd.clone <= 0) {
+      // S3-CLONE-WIRE-01（2026-12-22）：一次放 TUNING.skill.clone.count（3）只，不再有「已有分身就不放」的限制。
+      // 同场只保留一批：先收掉上一批（正常节奏 life 6.5 < cd 13，这里不会触发，只是兜底，
+      // 防止以后调数值 / 暂停恢复后场上叠出 6 只）。
       G.cd.clone = sk.clone.cd;
-      const c = makeUnit("clone", HERO_X + 22, HERO_Y + 10, { team: "ally", clone: true, life: sk.clone.life, facing: "right" });
-      c.dmg = h.dmg * sk.clone.dmgMul;
-      G.entities.push(c);
+      for (const e of friends()) if (e.clone) { e.hp = 0; e.life = 0; }
+      // 三点排开在小圣右前方（不要叠在一起）：上 / 中 / 下，y 用 playBand() 夹到场地内，
+      // 每只的脚底各自落在自己的地面线上（锚点 [36,57] 对齐 e.y）。
+      // 纵向间距 44px = 分身本体高度（72×64 画格里本体约 44px 高，见 assets/sprites/clone）：
+      // 间距再小（如 18px）三只会在画面上糊成一只，所以按本体高度取 44。
+      const band = playBand();
+      const spots = [[HERO_X + 14, HERO_Y - 36], [HERO_X + 26, HERO_Y + 8], [HERO_X + 14, HERO_Y + 52]];
+      for (let i = 0; i < sk.clone.count; i += 1) {
+        const [sx, sy] = spots[i % spots.length];
+        const x = clamp(sx, 12, VW - 12);
+        const y = clamp(sy, band.top, band.bottom);
+        const c = makeUnit("clone", x, y, { team: "ally", clone: true, life: sk.clone.life, facing: "right" });
+        c.dmg = h.dmg * sk.clone.dmgMul;
+        G.entities.push(c);
+        burst(c.x, c.y, "#9ad7ff", 8);
+      }
       bumpEntities();
-      burst(c.x, c.y, "#9ad7ff", 8);
       audio.play("cloth", 0.35);
       beginCast(h);
     }
@@ -858,19 +920,18 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     if (e.clone) {
       e.life -= dt;
       if (e.life <= 0) { e.hp = 0; bumpEntities(); return; }
-      advanceClip(e, dt);
+      advanceCloneClip(e, dt);
       e.cd -= dt;
-      e.anim += dt;
-      if (e.cd <= 0) {
-        const t = nearest(e, enemies(), 140);
+      // S3-CLONE-WIRE-01：冷却到点且有目标才起手（有目标才播攻击动作，避免空挥）。
+      // 起手瞬间就把 e.cd 顶到 atkCd（1.0s = 动画总长），出弹由 advanceCloneClip 在 f07 触发。
+      if (e.clip !== "attack" && e.cd <= 0) {
+        const t = nearest(e, enemies(), e.range);
         if (t) {
           e.cd = e.atkCd;
           e.state = "attack";
-          e.anim = 0;
-          const ang = Math.atan2(t.y - e.y, t.x - e.x);
-          shoot(e, ang, { speed: 160, dmg: dealt(e), color: "#9ad7ff", life: 0.5 });
+          playCloneClip(e, "attack");
         }
-      } else if (e.anim > 0.2) e.state = "idle";
+      }
       return;
     }
     const slot = e.slot;
@@ -1137,6 +1198,39 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     ctx.drawImage(img, Math.round(e.x - clip.anchor[0]), Math.round(e.y - clip.anchor[1]));
   }
 
+  // S3-CLONE-WIRE-01（2026-12-22）：毫毛分身按 72×64 大画格 1:1 绘制，锚点 [36, 57]（脚底落在 e.y）。
+  // 锚点列 x=36 正好是 72 宽的一半 → 朝向 left 时原地水平镜像（scale(-1,1)）落点不变。
+  // 受击闪白 e.flash 与其它单位一致（叠一层 lighter 重绘）。
+  function drawCloneFrame(e) {
+    const clip = cAnims[e.clip] || cAnims.idle;
+    const img = clip.frames[frameIndex(clip, e.clipMs)];
+    if (!img) return;
+    ctx.imageSmoothingEnabled = false;
+    const dx = Math.round(e.x - clip.anchor[0]);
+    const dy = Math.round(e.y - clip.anchor[1]);
+    if (e.facing === "left") {
+      ctx.save();
+      ctx.translate(dx + img.width, dy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0);
+      if (e.flash > 0) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(img, 0, 0);
+      }
+      ctx.restore();
+      return;
+    }
+    ctx.drawImage(img, dx, dy);
+    if (e.flash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(img, dx, dy);
+      ctx.restore();
+    }
+  }
+
   function drawUnit(e) {
     let img;
     let sx = 0;
@@ -1147,7 +1241,11 @@ export function createGame({ images, anims, heroAnims, audio, ui, debugAllowed =
     // 脚底对齐偏移：48px 原件脚底在帧内第 41 行（原 24px 副本在第 20 行），下移 3px 保持与旧版同一落地点。
     let foot = 2;
     const state = e.state === "attack" ? "attack" : e.state === "move" ? "move" : "idle";
-    if (e.sheet === "hero") {
+    // S3-CLONE-WIRE-01：毫毛分身有自己的 12 帧挥棍动作（sheet 仍是 hero），必须排在小圣分支前面。
+    if (e.clone) {
+      drawCloneFrame(e);
+      return;
+    } else if (e.sheet === "hero") {
       drawHeroFrame(e);
       return;
     } else if (e.sheet === "ally") {

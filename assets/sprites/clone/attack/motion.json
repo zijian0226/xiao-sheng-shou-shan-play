@@ -1,0 +1,24 @@
+{
+  "schema": "video2dsprite.pixel_motion.v1",
+  "name": "attack",
+  "asset": "clone-v2 attack（毫毛分身挥棍 12 帧）",
+  "source": {
+    "dir": "/workspace/production/previews/2026-12-22-clone-v2-video/attack-frames-k45-wide",
+    "frames": "f01.png … f12.png → clean/frame_000.png … clean/frame_011.png（顺序一一对应）",
+    "note": "72×64 大画格（母帧 48×48 按 (11,11) 平移），15 色、透明底、脚底行 56、锚点列 x=36、地面线 y=57"
+  },
+  "frames": {
+    "dir": "clean",
+    "count": 12
+  },
+  "frameSize": [72, 64],
+  "anchor": [36, 57],
+  "footBottomRow": 56,
+  "groundLineY": 57,
+  "durationsMs": [83, 83, 83, 83, 83, 83, 83, 83, 84, 84, 84, 84],
+  "totalMs": 1000,
+  "loopPolicy": "oneshot",
+  "events": [
+    { "name": "hit", "atMs": 498, "frame": 7, "phase": "impact-lunge" }
+  ]
+}

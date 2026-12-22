@@ -94,7 +94,8 @@ async function main() {
     throw err;
   });
 
-  total = Object.keys(files).length + 1 + 1 + 1 + 2 + 4 + 1;
+  // 进度条总数：图片清单 + 字体 + 海报 + 视频 + 2 份图集 json + 小圣 4 套动作 + 分身 2 套动作 + 音频
+  total = Object.keys(files).length + 1 + 1 + 1 + 2 + 4 + 2 + 1;
   ui.setStartProgress(0, total);
   const imageJobs = Object.entries(files).map(([key, src]) => track(loadImage(src)).then((img) => [key, img]));
   const fontJob = track(Promise.all([
@@ -122,6 +123,22 @@ async function main() {
       loop: motion.loopPolicy === "cycle",
     }];
   })()));
+  // S3-CLONE-WIRE-01（2026-12-22）：毫毛分身两套动作（idle 1 帧 / attack 12 帧，72×64，锚点 [36,57]）。
+  // 与 heroJobs 同一套写法与结构：{ frames, durations, anchor, total, loop }。
+  // 加载失败与 hero 一致——Promise.all 整体 reject，开始页报「素材没能齐」。
+  const cloneJobs = ["idle", "attack"].map((name) => track((async () => {
+    const motion = await fetch(`assets/sprites/clone/${name}/motion.json`).then((r) => r.json());
+    const frames = await Promise.all(motion.durationsMs.map((_, i) => (
+      loadImage(`assets/sprites/clone/${name}/clean/frame_${String(i).padStart(3, "0")}.png`)
+    )));
+    return [name, {
+      frames,
+      durations: motion.durationsMs,
+      anchor: motion.anchor,
+      total: motion.totalMs,
+      loop: motion.loopPolicy === "cycle",
+    }];
+  })()));
   const audioJob = track(audio.load().catch(() => {}));
   const timeout = wait(15000).then(() => "timeout");
   try {
@@ -132,18 +149,20 @@ async function main() {
       videoJob,
       Promise.all(jsonJobs),
       Promise.all(heroJobs),
+      Promise.all(cloneJobs),
       audioJob,
     ]);
     const result = await Promise.race([loaded, timeout]);
     if (result === "timeout") throw new Error("加载超时");
-    const [entries, , , , [slime, sporeling], heroEntries] = result;
+    const [entries, , , , [slime, sporeling], heroEntries, cloneEntries] = result;
     const images = Object.fromEntries(entries);
     const heroAnims = Object.fromEntries(heroEntries);
+    const cloneAnims = Object.fromEntries(cloneEntries);
     const elapsed = performance.now() - started;
     if (elapsed < 1000) await wait(1000 - elapsed);
     ui.setStartProgress(total, total);
     ui.revealStartMenu();
-    const game = createGame({ images, anims: { slime, sporeling }, heroAnims, audio, ui, debugAllowed: DEBUG_ALLOWED });
+    const game = createGame({ images, anims: { slime, sporeling }, heroAnims, cloneAnims, audio, ui, debugAllowed: DEBUG_ALLOWED });
     ui.bind(game);
     game.boot();
     if (DEBUG_ALLOWED) {

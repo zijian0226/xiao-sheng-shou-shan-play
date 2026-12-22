@@ -119,7 +119,9 @@ export const TUNING = {
     root: { initCd: 2.4, cd: 8.5, dmgMul: 0.6, radius: 36, minNear: 3 },
     giant: { initCd: 4, cd: 15, dmgMul: 4.2, radius: 74, near: 78, minNear: 4, bossRange: 96, kb: 16 },
     cloud: { initCd: 2, cd: 6.2, dmgMul: 1.5, minHits: 2, minPicks: 2 },
-    clone: { initCd: 3, cd: 13, dmgMul: 0.6, life: 6.5 },
+    // S3-CLONE-WIRE-01（2026-12-22）：毫毛分身接进运行时并改成「一次 3 只」。
+    // dmgMul 0.6 → 0.4（3 只 × 0.4 与原来 1 只 0.6 同量级）；count = 一次施放的分身数量。
+    clone: { initCd: 3, cd: 13, dmgMul: 0.4, life: 6.5, count: 3 },
   },
 };
 
@@ -131,9 +133,9 @@ const TX = (col) => 12 + col * 36;
 const TY = (row) => 28 + row * 36;
 
 // 节点状态（Q3=C 止血口径，所有判定走 isOpen/isPlanned，不要就地写字面量）：
-//   active  有独立运行时效果，可购买。当前 7 个：eye/stone/root/sweep/giant/farclone/melee。
+//   active  有独立运行时效果，可购买。当前 8 个：eye/stone/root/sweep/giant/farclone/melee/clone。
 //   path   自身无独立效果，但是有效节点的必经前置（vajra/wind/mist）。保留可购买，
-//           否则 eye/stone/root/giant 全部不可达，与「7 个有效节点可购买」冲突。
+//           否则 eye/stone/root/giant 全部不可达，与「8 个有效节点可购买」冲突。
 //           口径待设计复核，登记表 docs/architecture/node-effect-registry.md 已单列说明。
 //   planned 未实现、且不是任何开放节点的必经前置：置灰显示「未开放」，不可购买、不扣费、不写档。
 // 后续 E1-S01~S05 接通某个节点时，只改这一个字段即可放开。
@@ -174,6 +176,8 @@ export const NODES = [
   { id: "dingshan", faction: "cross", state: "planned", x: TX(11), y: TY(3), name: "一棒定山河", desc: "跨系。需要腾云封路和当头棒喝。金箍棒插地，金光把敌人逼上一条主路。", cost: 32, requires: ["smash", "cloud"], icon: "sweep", art: "30_yibangdingshanhe" },
 
   { id: "sweep", faction: "staff", state: "active", x: TX(6), y: TY(8), name: "棒扫千军", desc: "棍法。棒影横扫一排敌人，把小怪向右侧推开。自动选择落点。", cost: 16, icon: "sweep", art: "05_bangsaoqianjun" },
+  // S3-CLONE-WIRE-01（2026-12-22）：根节点右侧空位 (7,8)。走 icon "clone"（无 art，回退到 icon() 的蓝色块）。
+  { id: "clone", faction: "array", state: "active", x: TX(7), y: TY(8), name: "毫毛分身", desc: "列阵。拔一把毫毛吹出 3 只小猴分身，自动向附近的妖怪打出弹道，数秒后消散。", cost: 16, requires: ["sweep"], icon: "clone" },
   { id: "smash", faction: "staff", state: "planned", x: TX(12), y: TY(7), name: "当头棒喝", desc: "棍法。棒头砸下，环形震波眩晕并减慢地面敌人。", cost: 18, requires: ["sweep"], icon: "atk", art: "06_dangtoubanghe" },
   { id: "pin", faction: "staff", state: "planned", x: TX(12), y: TY(6), name: "穿心定棒", desc: "棍法。金箍棒刺穿一条直线，厚甲前排被钉住片刻。", cost: 20, requires: ["smash"], icon: "pierce", art: "07_chuanxindingbang" },
   { id: "rain", faction: "staff", state: "planned", x: TX(12), y: TY(5), name: "棒影漫天", desc: "棍法。通道上降下密集棒影，敌人挤在一起时最疼。", cost: 24, requires: ["pin"], icon: "gold", art: "08_bangyingmantian" },
@@ -212,7 +216,11 @@ export const KINDS = {
   archer: { sheet: "ally", sprite: "archer24", hp: 18, dmg: 4, range: 210, cd: 0.72, speed: 0, r: 6, ranged: true, shot: "arrow", name: "远程毫毛分身" },
   // S3-T1（v0.8.1 热修）：hero.range 150 是死字段（无任何消费方；普攻射程由弹道 life×speed 决定，PRD 无射程限制），已删除。
   hero: { sheet: "hero", sprite: "xiaosheng", hp: 86, dmg: 10, cd: 0.32, speed: 0, r: 8, name: "小圣" },
-  clone: { sheet: "hero", sprite: "xiaosheng", hp: 24, dmg: 5, range: 130, cd: 0.4, speed: 0, r: 7, name: "分身" },
+  // S3-CLONE-WIRE-01（2026-12-22）：毫毛分身接入 12 帧挥棍动画（assets/sprites/clone/attack，1.0s）。
+  // sheet 仍为 "hero"（drawUnit 里按 e.clone 优先走分身动画）；cd 0.4 → 1.0 = 攻击动画总长，
+  // 所以「举棒 → 棒到 → 出弹 → 收招」是一个完整循环，不会每 0.4s 重启抖动。
+  // range 130 → 140：原 clone 分支里 nearest(e, enemies(), 140) 写死的 140 收进 KINDS 消费，行为不变。
+  clone: { sheet: "hero", sprite: "xiaosheng", hp: 24, dmg: 5, range: 140, cd: 1.0, speed: 0, r: 7, name: "分身" },
 };
 
 // 存档版本：treeVer 2 起为「单根树」口径（旧档在 load() 闸门整体回档，见方案 §8）。

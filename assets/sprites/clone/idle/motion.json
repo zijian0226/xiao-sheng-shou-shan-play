@@ -1,0 +1,22 @@
+{
+  "schema": "video2dsprite.pixel_motion.v1",
+  "name": "idle",
+  "asset": "clone-v2 idle（毫毛分身站姿，单帧）",
+  "source": {
+    "dir": "/workspace/production/previews/2026-12-22-clone-v2-video/attack-frames-k45-wide",
+    "frames": "f01.png（= f12.png，逐像素相同的站姿）→ clean/frame_000.png",
+    "note": "72×64 大画格，15 色、透明底、脚底行 56、锚点列 x=36、地面线 y=57；先不做呼吸动画"
+  },
+  "frames": {
+    "dir": "clean",
+    "count": 1
+  },
+  "frameSize": [72, 64],
+  "anchor": [36, 57],
+  "footBottomRow": 56,
+  "groundLineY": 57,
+  "durationsMs": [400],
+  "totalMs": 400,
+  "loopPolicy": "cycle",
+  "events": []
+}
